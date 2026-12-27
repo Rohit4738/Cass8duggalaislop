@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta
+    name="description"
+    content="First-person Nextbot chase game with Source-style bunny hopping, air-strafing, sliding, slope trimping, and 3D spatial uncanny voice audio. Playable on PC and mobile."
+  />
+  <meta name="theme-color" content="#1e1a10" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>CHASE — Nextbot Survival</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231e1a10'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23e3c872'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main id="app" aria-label="CHASE game">
+    <canvas id="game-canvas" aria-label="3D chase arena"></canvas>
+
+    <!-- Atmospheric & Proximity Layers -->
+    <div id="prox-vignette" aria-hidden="true"></div>
+    <div id="static-overlay" aria-hidden="true"></div>
+    <div id="flash-overlay" aria-hidden="true"></div>
+
+    <!-- In-Game Minimal HUD -->
+    <header id="hud" aria-live="polite">
+      <div class="hud-top">
+        <div class="hud-cluster">
+          <div id="hud-timer" class="hud-value hud-timer">00:00.0</div>
+          <div class="hud-meta">
+            <span id="hud-dist" class="hud-dist">42m</span>
+            <span id="hud-light-dot" class="hud-light-indicator" title="Flashlight (F)"></span>
+          </div>
+        </div>
+        <div class="hud-top-right">
+          <canvas id="radar-canvas" width="128" height="128" aria-label="Mini radar"></canvas>
+          <button
+            id="btn-hud-fs"
+            class="icon-btn icon-btn-svg"
+            type="button"
+            aria-label="Toggle fullscreen"
+            title="Fullscreen"
+          >
+            <svg class="fs-icon-enter" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+            </svg>
+            <svg class="fs-icon-exit" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+              <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+            </svg>
+          </button>
+          <button id="btn-hud-pause" class="icon-btn" type="button" aria-label="Pause game">II</button>
+        </div>
+      </div>
+
+      <div id="crosshair" aria-hidden="true"></div>
+
+      <div class="hud-center-alerts">
+        <div id="hud-bhop" class="hud-bhop"></div>
+        <div id="hud-toast" class="hud-toast"></div>
+      </div>
+
+      <div id="hud-speed-wrap" class="hud-speed-wrap">
+        <span id="hud-speed" class="hud-speed">0</span>
+        <span class="hud-unit">u/s</span>
+      </div>
+    </header>
+
+    <!-- Mobile Touch Controls (auto-shown on touch/narrow viewports) -->
+    <div id="mobile-controls" aria-label="Touch controls">
+      <div id="joy-zone" class="touch-zone joy-zone">
+        <div id="joy-base" class="joy-base">
+          <div id="joy-knob" class="joy-knob"></div>
+        </div>
+      </div>
+      <div id="look-zone" class="touch-zone look-zone"></div>
+
+      <div class="touch-actions">
+        <div class="touch-aux-row">
+          <button id="btn-light" class="touch-btn touch-btn-sm" type="button" aria-label="Toggle flashlight">
+            F
+          </button>
+          <button id="btn-flip" class="touch-btn touch-btn-sm" type="button" aria-label="Turn 180 degrees">
+            180°
+          </button>
+        </div>
+        <div class="touch-main-row">
+          <button id="btn-slide" class="touch-btn touch-btn-md" type="button" aria-label="Slide or crouch">
+            SLIDE
+          </button>
+          <button id="btn-jump" class="touch-btn touch-btn-lg" type="button" aria-label="Jump or bunnyhop">
+            JUMP
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Title Overlay (sits over live 3D Backrooms scene) -->
+    <section id="title-screen" class="overlay is-visible" aria-labelledby="game-title">
+      <div class="overlay-inner title-layout">
+        <div class="title-block">
+          <div id="title-best" class="eyebrow">FIRST RUN</div>
+          <h1 id="game-title" class="game-title">CHASE</h1>
+          <p class="subtitle">Don't let it reach you.</p>
+        </div>
+
+        <div class="selector-group" role="group" aria-label="Difficulty">
+          <button type="button" class="seg-btn" data-difficulty="chill">Chill</button>
+          <button type="button" class="seg-btn is-active" data-difficulty="classic">Classic</button>
+          <button type="button" class="seg-btn" data-difficulty="relentless">Relentless</button>
+        </div>
+
+        <div class="cta-row">
+          <button id="btn-play" type="button" class="btn-primary">PLAY</button>
+          <button id="btn-title-fs" type="button" class="btn-secondary btn-fs-label" aria-label="Toggle fullscreen">
+            FULLSCREEN
+          </button>
+        </div>
+
+        <dl class="controls-strip">
+          <div><dt>Move</dt><dd>WASD / Stick</dd></div>
+          <div><dt>Sprint</dt><dd>Shift / Full Stick</dd></div>
+          <div><dt>Bhop</dt><dd>Space / Hold</dd></div>
+          <div><dt>Slide</dt><dd>C / Ctrl</dd></div>
+          <div><dt>Turn</dt><dd>Q / 180°</dd></div>
+          <div><dt>Light</dt><dd>F</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- Pause & Settings Overlay -->
+    <section id="pause-screen" class="overlay" aria-labelledby="pause-title">
+      <div class="overlay-inner panel">
+        <div class="panel-head">
+          <h2 id="pause-title">PAUSED</h2>
+          <div class="selector-group compact" role="group" aria-label="Difficulty">
+            <button type="button" class="seg-btn" data-difficulty="chill">Chill</button>
+            <button type="button" class="seg-btn is-active" data-difficulty="classic">Classic</button>
+            <button type="button" class="seg-btn" data-difficulty="relentless">Relentless</button>
+          </div>
+        </div>
+
+        <div class="settings-list">
+          <label class="setting-row">
+            <span>Mouse Look</span>
+            <span class="setting-ctrl">
+              <input id="set-mouse" type="range" min="0.4" max="2.2" step="0.1" value="1.0" />
+              <output id="val-mouse">1.0x</output>
+            </span>
+          </label>
+          <label class="setting-row">
+            <span>Touch Look</span>
+            <span class="setting-ctrl">
+              <input id="set-touch" type="range" min="0.4" max="2.2" step="0.1" value="1.0" />
+              <output id="val-touch">1.0x</output>
+            </span>
+          </label>
+          <label class="setting-row">
+            <span>Field of View</span>
+            <span class="setting-ctrl">
+              <input id="set-fov" type="range" min="65" max="105" step="1" value="82" />
+              <output id="val-fov">82°</output>
+            </span>
+          </label>
+          <label class="setting-row">
+            <span>Chaser Voice</span>
+            <span class="setting-ctrl">
+              <input id="set-voice" type="range" min="0" max="1" step="0.05" value="0.95" />
+              <output id="val-voice">95%</output>
+            </span>
+          </label>
+
+          <div class="toggle-grid">
+            <label class="toggle-row">
+              <input id="set-autobhop" type="checkbox" checked />
+              <span>Auto Bhop</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-autosprint" type="checkbox" />
+              <span>Auto Sprint</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-speedo" type="checkbox" checked />
+              <span>Speedometer</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-radar" type="checkbox" />
+              <span>Mini Radar</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-sound" type="checkbox" checked />
+              <span>Audio</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel-actions">
+          <button id="btn-resume" type="button" class="btn-primary">RESUME</button>
+          <button id="btn-pause-restart" type="button" class="btn-secondary">RESTART</button>
+          <button id="btn-pause-title" type="button" class="btn-ghost">MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Caught / Game Over Overlay -->
+    <section id="death-screen" class="overlay death-overlay" aria-labelledby="death-title">
+      <div class="overlay-inner panel">
+        <div class="death-head">
+          <span id="death-new-best" class="new-best-tag">NEW BEST</span>
+          <h2 id="death-title">CAUGHT</h2>
+        </div>
+
+        <dl class="stats-grid">
+          <div><dt>SURVIVED</dt><dd id="death-time">00:00.0</dd></div>
+          <div><dt>BEST</dt><dd id="death-best">00:00.0</dd></div>
+          <div><dt>TOP SPEED</dt><dd id="death-speed">0 u/s</dd></div>
+          <div><dt>BEST BHOP</dt><dd id="death-bhop">x0</dd></div>
+        </dl>
+
+        <div class="panel-actions">
+          <button id="btn-retry" type="button" class="btn-primary">AGAIN</button>
+          <button id="btn-death-title" type="button" class="btn-ghost">MENU</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

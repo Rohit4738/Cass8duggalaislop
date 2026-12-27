@@ -1,0 +1,18 @@
+{
+  "name": "CHASE — Nextbot Survival",
+  "short_name": "CHASE",
+  "description": "First-person Nextbot chase game with Source-style movement and 3D spatial audio.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#17140d",
+  "theme_color": "#1e1a10",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%231e1a10'/%3E%3Ccircle cx='96' cy='96' r='48' fill='%23e3c872'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
