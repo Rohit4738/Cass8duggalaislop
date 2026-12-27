@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { DEFAULT_SETTINGS, DIFFICULTIES } from './config.js';
+import { DEFAULT_SETTINGS, DIFFICULTIES, MAPS } from './config.js';
 import { createTextures } from './textures.js';
 import { buildArena } from './map.js';
 import { PlayerPhysics } from './physics.js';
@@ -7,8 +7,8 @@ import { NextbotChaser } from './chaser.js';
 import { GameAudio } from './audio.js';
 import { InputController } from './controls.js';
 
-const STORAGE_KEY = 'chase_rdt_settings_v1';
-const BEST_KEY = 'chase_rdt_best_v1';
+const STORAGE_KEY = 'chase_rdt_settings_v2';
+const BEST_KEY = 'chase_rdt_best_v2';
 
 function loadJSON(key, fallback) {
   try {
@@ -31,22 +31,39 @@ function formatTime(sec) {
   return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`;
 }
 
+function getMapPreset(mapId) {
+  return MAPS.find((m) => m.id === mapId) || MAPS[0];
+}
+
 class GameApp {
   constructor() {
     this.state = 'title'; // 'title' | 'playing' | 'paused' | 'dead'
     this.settings = loadJSON(STORAGE_KEY, DEFAULT_SETTINGS);
-    this.best = loadJSON(BEST_KEY, { time: 0, speed: 0, bhop: 0 });
+    if (!MAPS.some((m) => m.id === this.settings.mapId)) {
+      this.settings.mapId = 'hotel';
+    }
+    this.bestByMap = loadJSON(BEST_KEY, {});
 
     this.survivalTime = 0;
     this.elapsedTime = 0;
     this.deathTimer = 0;
     this.flashlightOn = false;
     this.quickTurnRemaining = 0;
-    this.trimpToastTimer = 0;
+    this.toastTimer = 0;
+    this.score = 0;
+    this.nextSurvivalBonusAt = 10;
+    this.closeCallCooldown = 0;
+    this.bloodMoonActive = false;
+    this.bloodMoonTimer = 0;
+    this.nextEventAt = 38;
+    this.heartbeatTimer = 0;
+    this.eventBannerTimer = 0;
+
     this.lastFrameTime = performance.now();
     this.accumulator = 0;
 
     this._cacheDOM();
+    this._syncViewportHeight();
     this._initRenderer();
     this._initWorld();
     this._initControlsAndAudio();
@@ -54,7 +71,14 @@ class GameApp {
     this._applySettingsToUI();
 
     window.addEventListener('resize', () => this._handleResize());
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => this._handleResize());
+    }
     requestAnimationFrame((t) => this._loop(t));
+  }
+
+  _getMapBest(mapId = this.settings.mapId) {
+    return this.bestByMap[mapId] || { time: 0, score: 0, speed: 0, bhop: 0 };
   }
 
   _cacheDOM() {
@@ -62,17 +86,24 @@ class GameApp {
     this.titleScreen = document.getElementById('title-screen');
     this.pauseScreen = document.getElementById('pause-screen');
     this.deathScreen = document.getElementById('death-screen');
+    this.iosHint = document.getElementById('ios-fs-hint');
     this.hud = document.getElementById('hud');
     this.mobileControls = document.getElementById('mobile-controls');
 
     this.hudTimer = document.getElementById('hud-timer');
+    this.hudScore = document.getElementById('hud-score');
     this.hudSpeedWrap = document.getElementById('hud-speed-wrap');
     this.hudSpeed = document.getElementById('hud-speed');
     this.hudBhop = document.getElementById('hud-bhop');
     this.hudToast = document.getElementById('hud-toast');
+    this.hudEvent = document.getElementById('hud-event');
     this.hudDist = document.getElementById('hud-dist');
+    this.hudMapLabel = document.getElementById('hud-map-label');
     this.hudLightDot = document.getElementById('hud-light-dot');
+    this.threatArrow = document.getElementById('threat-arrow');
+    this.speedLines = document.getElementById('speed-lines');
     this.proxVignette = document.getElementById('prox-vignette');
+    this.bloodVignette = document.getElementById('blood-vignette');
     this.staticOverlay = document.getElementById('static-overlay');
     this.flashOverlay = document.getElementById('flash-overlay');
     this.radarCanvas = document.getElementById('radar-canvas');
@@ -80,9 +111,11 @@ class GameApp {
 
     this.deathTime = document.getElementById('death-time');
     this.deathBest = document.getElementById('death-best');
+    this.deathScore = document.getElementById('death-score');
     this.deathSpeed = document.getElementById('death-speed');
     this.deathBhop = document.getElementById('death-bhop');
     this.deathNewBest = document.getElementById('death-new-best');
+    this.deathMapName = document.getElementById('death-map-name');
     this.titleBest = document.getElementById('title-best');
 
     this.btnPlay = document.getElementById('btn-play');
@@ -92,6 +125,14 @@ class GameApp {
     this.btnRetry = document.getElementById('btn-retry');
     this.btnDeathTitle = document.getElementById('btn-death-title');
     this.btnHudPause = document.getElementById('btn-hud-pause');
+    this.btnHudFs = document.getElementById('btn-hud-fs');
+    this.btnTitleFs = document.getElementById('btn-title-fs');
+    this.btnIosClose = document.getElementById('btn-ios-close');
+  }
+
+  _syncViewportHeight() {
+    const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
   }
 
   _initRenderer() {
@@ -100,26 +141,31 @@ class GameApp {
       antialias: !window.matchMedia('(pointer: coarse)').matches,
       powerPreference: 'high-performance',
     });
+    const vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setSize(vw, vh);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.1;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x2a2415);
-    this.scene.fog = new THREE.FogExp2(0x4b4227, 0.036);
+    this.scene.background = new THREE.Color(0x1b1210);
+    this.scene.fog = new THREE.FogExp2(0x2d1c17, 0.036);
 
     this.camera = new THREE.PerspectiveCamera(
       this.settings.fov,
-      window.innerWidth / window.innerHeight,
+      vw / Math.max(1, vh),
       0.1,
       96
     );
     this.camera.rotation.order = 'YXZ';
 
+    this.hemiLight = new THREE.HemisphereLight(0xffd7a8, 0x3b1d1c, 0.92);
+    this.scene.add(this.hemiLight);
+
     // Handheld flashlight attached to camera
-    this.flashlight = new THREE.SpotLight(0xfff4d6, 0, 32, Math.PI * 0.24, 0.55, 1.35);
+    this.flashlight = new THREE.SpotLight(0xfff4d6, 0, 34, Math.PI * 0.25, 0.55, 1.3);
     this.flashlight.position.set(0.18, -0.14, 0);
     this.flashlightTarget = new THREE.Object3D();
     this.flashlightTarget.position.set(0, -0.05, -8);
@@ -130,10 +176,13 @@ class GameApp {
   }
 
   _initWorld() {
-    const textures = createTextures(this.renderer);
-    this.arena = buildArena(this.scene, textures);
+    this.textures = createTextures(this.renderer);
     this.audio = new GameAudio();
     this.audio.setSettings(this.settings);
+
+    const preset = getMapPreset(this.settings.mapId);
+    this._applyMapAtmosphere(preset, false);
+    this.arena = buildArena(this.scene, this.textures, preset.id);
 
     this.player = new PlayerPhysics(this.arena, {
       onFootstep: (sp, isConc) => this.audio.playFootstep(sp, isConc),
@@ -142,17 +191,81 @@ class GameApp {
       onSlide: () => this.audio.playSlide(),
       onBhop: (chain, fromSlide) => {
         this.audio.playBhopTick(chain);
-        if (fromSlide) this._showToast('REDIRECT');
+        if (fromSlide) {
+          this._addScore(15, 'REDIRECT', 2);
+        } else if (chain > 0 && chain % 5 === 0) {
+          this._addScore(Math.min(50, chain * 2), `BHOP x${chain}`, 3);
+        }
       },
       onTrimp: () => {
         this.audio.playTrimpWhoosh();
-        this._showToast('TRIMP');
+        this._addScore(25, 'TRIMP', 4);
       },
-      onDoorKick: (slid) => this.audio.playDoorKick(slid),
+      onDoorKick: (slid) => {
+        this.audio.playDoorKick(slid);
+        this._addScore(slid ? 20 : 15, slid ? 'DOOR SMASH' : 'DOOR KICK', 1);
+      },
     });
 
-    this.chaser = new NextbotChaser(this.scene, this.arena);
+    this.chaser = new NextbotChaser(this.scene, this.arena, {
+      isEcho: false,
+      speedScale: 1.0,
+      spawnOffset: 0,
+    });
+    this.echoChaser = new NextbotChaser(this.scene, this.arena, {
+      isEcho: true,
+      speedScale: 0.89,
+      spawnOffset: 1,
+    });
+    this.echoChaser.setActive(false);
+
     this._setupTitlePose();
+  }
+
+  _applyMapAtmosphere(preset, bloodMoon) {
+    if (bloodMoon) {
+      this.scene.background.setHex(0x1a0808);
+      this.scene.fog.color.setHex(0x3a0e0d);
+      this.scene.fog.density = preset.fogDensity + 0.01;
+      this.hemiLight.color.setHex(0xff7766);
+      this.hemiLight.groundColor.setHex(0x280808);
+      this.hemiLight.intensity = preset.hemiIntensity * 0.72;
+    } else {
+      this.scene.background.setHex(preset.bgColor);
+      this.scene.fog.color.setHex(preset.fogColor);
+      this.scene.fog.density = preset.fogDensity;
+      this.hemiLight.color.setHex(preset.hemiSky);
+      this.hemiLight.groundColor.setHex(preset.hemiGround);
+      this.hemiLight.intensity = preset.hemiIntensity;
+      this.renderer.toneMappingExposure = preset.exposure;
+    }
+  }
+
+  switchMap(mapId) {
+    if (!MAPS.some((m) => m.id === mapId)) return;
+    if (mapId === this.settings.mapId) return;
+    this.settings.mapId = mapId;
+    saveJSON(STORAGE_KEY, this.settings);
+
+    const preset = getMapPreset(mapId);
+    if (this.arena) this.arena.dispose();
+    this.arena = buildArena(this.scene, this.textures, mapId);
+    this._applyMapAtmosphere(preset, false);
+    this.player.arena = this.arena;
+    this.player.reset();
+    this.chaser.setArena(this.arena);
+    this.echoChaser.setArena(this.arena);
+    this.chaser.reset(this.player.x, this.player.z);
+    this.echoChaser.reset(this.player.x, this.player.z);
+    this.echoChaser.setActive(false);
+
+    if (this.state === 'title') {
+      this._setupTitlePose();
+    } else if (this.state === 'paused') {
+      this.startGame(false);
+      return;
+    }
+    this._applySettingsToUI();
   }
 
   _initControlsAndAudio() {
@@ -174,7 +287,7 @@ class GameApp {
     };
     this.controls.onRestart = () => {
       if (this.state === 'playing' || this.state === 'paused' || this.state === 'dead') {
-        this.startGame();
+        this.startGame(false);
       }
     };
     this.controls.onPointerLockLost = () => {
@@ -185,11 +298,23 @@ class GameApp {
   }
 
   _bindUI() {
-    this.btnPlay.addEventListener('click', () => this.startGame());
-    this.btnResume.addEventListener('click', () => this.resumeGame());
-    this.btnPauseRestart.addEventListener('click', () => this.startGame());
+    // CRITICAL mobile Chrome fix: call fullscreen SYNCHRONOUSLY inside click handler
+    // before any await so transient user activation is preserved!
+    this.btnPlay.addEventListener('click', () => {
+      if (this.controls.isTouchDevice && this.settings.autoFullscreen) {
+        this._requestFullscreenSync(true);
+      }
+      this.startGame(true);
+    });
+    this.btnResume.addEventListener('click', () => {
+      if (this.controls.isTouchDevice && this.settings.autoFullscreen) {
+        this._requestFullscreenSync(true);
+      }
+      this.resumeGame();
+    });
+    this.btnPauseRestart.addEventListener('click', () => this.startGame(false));
     this.btnPauseTitle.addEventListener('click', () => this.goTitle());
-    this.btnRetry.addEventListener('click', () => this.startGame());
+    this.btnRetry.addEventListener('click', () => this.startGame(false));
     this.btnDeathTitle.addEventListener('click', () => this.goTitle());
     this.btnHudPause.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -207,6 +332,11 @@ class GameApp {
         this.toggleFullscreen();
       });
     }
+    if (this.btnIosClose && this.iosHint) {
+      this.btnIosClose.addEventListener('click', () => {
+        this.iosHint.classList.remove('is-visible');
+      });
+    }
 
     const syncFs = () => {
       const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -220,10 +350,11 @@ class GameApp {
     document.addEventListener('webkitfullscreenchange', syncFs);
     window.addEventListener('orientationchange', () => {
       setTimeout(() => this._handleResize(), 120);
+      setTimeout(() => this._handleResize(), 320);
     });
     syncFs();
 
-    // Difficulty buttons (both title & pause share sync)
+    // Difficulty buttons
     document.querySelectorAll('[data-difficulty]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.settings.difficulty = btn.dataset.difficulty;
@@ -232,7 +363,13 @@ class GameApp {
       });
     });
 
-    // Settings inputs
+    // Map selector buttons (Title + Pause)
+    document.querySelectorAll('[data-map]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.switchMap(btn.dataset.map);
+      });
+    });
+
     const bindRange = (id, key, fmtId, fmtFn) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -252,6 +389,10 @@ class GameApp {
       el.addEventListener('change', () => {
         this.settings[key] = el.checked;
         saveJSON(STORAGE_KEY, this.settings);
+        if (key === 'doubleTrouble' && this.state === 'playing') {
+          this.echoChaser.setActive(el.checked);
+          if (el.checked) this.echoChaser.reset(this.player.x, this.player.z);
+        }
         this._applySettingsToUI();
       });
     };
@@ -262,6 +403,10 @@ class GameApp {
     bindRange('set-voice', 'voiceVolume', 'val-voice', (v) => `${Math.round(v * 100)}%`);
     bindToggle('set-autobhop', 'autoBhop');
     bindToggle('set-autosprint', 'autoSprint');
+    bindToggle('set-autofull', 'autoFullscreen');
+    bindToggle('set-double', 'doubleTrouble');
+    bindToggle('set-events', 'eventsEnabled');
+    bindToggle('set-threat', 'threatArrow');
     bindToggle('set-speedo', 'showSpeedometer');
     bindToggle('set-radar', 'showRadar');
     bindToggle('set-sound', 'soundEnabled');
@@ -274,6 +419,9 @@ class GameApp {
 
     document.querySelectorAll('[data-difficulty]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.difficulty === this.settings.difficulty);
+    });
+    document.querySelectorAll('[data-map]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.map === this.settings.mapId);
     });
 
     const setVal = (id, v) => {
@@ -299,6 +447,10 @@ class GameApp {
     setTxt('val-voice', `${Math.round(this.settings.voiceVolume * 100)}%`);
     setCheck('set-autobhop', this.settings.autoBhop);
     setCheck('set-autosprint', this.settings.autoSprint);
+    setCheck('set-autofull', this.settings.autoFullscreen);
+    setCheck('set-double', this.settings.doubleTrouble);
+    setCheck('set-events', this.settings.eventsEnabled);
+    setCheck('set-threat', this.settings.threatArrow);
     setCheck('set-speedo', this.settings.showSpeedometer);
     setCheck('set-radar', this.settings.showRadar);
     setCheck('set-sound', this.settings.soundEnabled);
@@ -309,19 +461,25 @@ class GameApp {
     if (this.radarCanvas) {
       this.radarCanvas.style.display = this.settings.showRadar ? 'block' : 'none';
     }
+    const preset = getMapPreset(this.settings.mapId);
+    if (this.hudMapLabel) {
+      this.hudMapLabel.textContent = preset.label.toUpperCase();
+    }
+    const best = this._getMapBest(this.settings.mapId);
     if (this.titleBest) {
       this.titleBest.textContent =
-        this.best.time > 0 ? `BEST ${formatTime(this.best.time)}` : 'FIRST RUN';
+        best.time > 0
+          ? `${preset.label.toUpperCase()} · BEST ${formatTime(best.time)}`
+          : `${preset.label.toUpperCase()} · FIRST RUN`;
     }
   }
 
   _setupTitlePose() {
-    const cx = this.arena.toWorldX(13.5);
-    const cz = this.arena.toWorldZ(16.8);
-    this.camera.position.set(cx, 1.9, cz);
-    this.camera.rotation.set(-0.04, 0.08, 0);
-    // Ominous chaser standing at far end of atrium near catwalk
-    this.chaser.placeForTitlePreview(cx + 0.5, cz - 21, cx, cz);
+    const tc = this.arena.titleCam;
+    this.camera.position.set(tc.x, 1.85, tc.z);
+    this.camera.rotation.set(-0.02, 0.04, 0);
+    this.chaser.placeForTitlePreview(tc.chaserX, tc.chaserZ, tc.x, tc.z);
+    this.echoChaser.setActive(false);
   }
 
   _setScreens(mode) {
@@ -333,23 +491,40 @@ class GameApp {
     this.mobileControls.classList.toggle('is-visible', mode === 'playing');
   }
 
-  async startGame() {
-    await this.audio.unlock();
+  startGame(tryLockPointer = true) {
+    this.audio.unlock();
     this.player.reset();
     this.chaser.reset(this.player.x, this.player.z);
+    this.echoChaser.setActive(!!this.settings.doubleTrouble);
+    this.echoChaser.reset(this.player.x, this.player.z);
     this.audio.resetScheduler();
+
     this.survivalTime = 0;
+    this.score = 0;
+    this.nextSurvivalBonusAt = 10;
+    this.closeCallCooldown = 0;
+    this.bloodMoonActive = false;
+    this.bloodMoonTimer = 0;
+    this.nextEventAt = 38;
+    this.eventBannerTimer = 0;
     this.deathTimer = 0;
     this.quickTurnRemaining = 0;
-    this.trimpToastTimer = 0;
+    this.toastTimer = 0;
+    this.heartbeatTimer = 0;
     this.accumulator = 0;
+
+    this._applyMapAtmosphere(getMapPreset(this.settings.mapId), false);
     this.proxVignette.style.opacity = '0';
+    this.bloodVignette.style.opacity = '0';
     this.staticOverlay.style.opacity = '0';
     this.flashOverlay.style.opacity = '0';
+    this.speedLines.style.opacity = '0';
     this.hudBhop.textContent = '';
     this.hudToast.textContent = '';
+    this.hudEvent.classList.remove('is-shown');
+    this.hudScore.textContent = '0';
     this._setScreens('playing');
-    if (!this.controls.isTouchDevice) {
+    if (tryLockPointer && !this.controls.isTouchDevice) {
       this.controls.requestPointerLock();
     }
   }
@@ -371,8 +546,13 @@ class GameApp {
   goTitle() {
     this.audio.stopChaserVoices();
     this.controls.exitPointerLock();
+    this.bloodMoonActive = false;
+    this._applyMapAtmosphere(getMapPreset(this.settings.mapId), false);
     this.proxVignette.style.opacity = '0';
+    this.bloodVignette.style.opacity = '0';
     this.staticOverlay.style.opacity = '0';
+    this.speedLines.style.opacity = '0';
+    this.threatArrow.style.opacity = '0';
     this._setupTitlePose();
     this._applySettingsToUI();
     this._setScreens('title');
@@ -380,97 +560,146 @@ class GameApp {
 
   toggleFlashlight() {
     this.flashlightOn = !this.flashlightOn;
-    this.flashlight.intensity = this.flashlightOn ? 48 : 0;
+    this.flashlight.intensity = this.flashlightOn ? 52 : 0;
     if (this.hudLightDot) {
       this.hudLightDot.classList.toggle('is-on', this.flashlightOn);
     }
     this.audio.playFlashlightClick(this.flashlightOn);
   }
 
-  async toggleFullscreen() {
-    const doc = document;
-    const el = document.documentElement;
-    const isFs = !!(doc.fullscreenElement || doc.webkitFullscreenElement);
+  _isIOS() {
+    return (
+      /iPad|iPhone|iPod/.test(navigator.userAgent) &&
+      !window.MSStream &&
+      !window.navigator.standalone
+    );
+  }
 
-    try {
-      if (isFs) {
-        if (doc.exitFullscreen) await doc.exitFullscreen();
-        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
-        if (screen.orientation && screen.orientation.unlock) {
-          try { screen.orientation.unlock(); } catch {}
-        }
-      } else {
-        if (el.requestFullscreen) {
+  // Must be called SYNCHRONOUSLY inside user gesture handlers for mobile Chrome!
+  _requestFullscreenSync(silent = false) {
+    const doc = document;
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) return true;
+    const candidates = [doc.documentElement, document.getElementById('app')];
+    for (const el of candidates) {
+      if (!el) continue;
+      if (el.requestFullscreen) {
+        try {
+          const p = el.requestFullscreen({ navigationUI: 'hide' });
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              this._tryLockLandscape();
+            }).catch(() => {
+              // Fallback without options dict (older Android WebViews)
+              try {
+                const p2 = el.requestFullscreen();
+                if (p2 && typeof p2.then === 'function') {
+                  p2.then(() => this._tryLockLandscape()).catch(() => {});
+                }
+              } catch {}
+            });
+          }
+          return true;
+        } catch {
           try {
-            await el.requestFullscreen({ navigationUI: 'hide' });
-          } catch {
-            await el.requestFullscreen();
-          }
-        } else if (el.webkitRequestFullscreen) {
-          await el.webkitRequestFullscreen();
-        } else {
-          // iOS Safari non-PWA fallback hint
-          if (this.state === 'title' && this.btnTitleFs) {
-            this.btnTitleFs.textContent = 'ADD TO HOME';
-            setTimeout(() => {
-              const fsNow = !!(document.fullscreenElement || document.webkitFullscreenElement);
-              this.btnTitleFs.textContent = fsNow ? 'EXIT FULL' : 'FULLSCREEN';
-            }, 2200);
-          } else {
-            this._showToast('ADD TO HOME SCREEN');
-          }
-          return;
-        }
-        // Best-effort landscape lock on supported mobile browsers (e.g. Android Chrome)
-        if (this.controls.isTouchDevice && screen.orientation && screen.orientation.lock) {
-          try {
-            await screen.orientation.lock('landscape');
-          } catch {
-            // Silently ignore if browser/platform restricts orientation locking
-          }
+            el.requestFullscreen();
+            return true;
+          } catch {}
         }
       }
-    } catch {
-      this._showToast('FULLSCREEN UNAVAILABLE');
+      if (el.webkitRequestFullscreen) {
+        try {
+          el.webkitRequestFullscreen();
+          return true;
+        } catch {}
+      }
     }
+    if (!silent) {
+      if (this._isIOS() && this.iosHint) {
+        this.iosHint.classList.add('is-visible');
+      } else {
+        this._showToast('FULLSCREEN UNAVAILABLE');
+      }
+    }
+    return false;
+  }
+
+  _tryLockLandscape() {
+    if (this.controls.isTouchDevice && screen.orientation && screen.orientation.lock) {
+      try {
+        const p = screen.orientation.lock('landscape');
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
+    }
+  }
+
+  toggleFullscreen() {
+    const doc = document;
+    const isFs = !!(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (isFs) {
+      try {
+        if (doc.exitFullscreen) doc.exitFullscreen().catch?.(() => {});
+        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      } catch {}
+      if (screen.orientation && screen.orientation.unlock) {
+        try { screen.orientation.unlock(); } catch {}
+      }
+    } else {
+      this._requestFullscreenSync(false);
+    }
+  }
+
+  _addScore(points, label, chimeBoost = 0) {
+    this.score += points;
+    this.hudScore.textContent = String(this.score);
+    this.audio.playBonusChime(chimeBoost);
+    this._showToast(`+${points} ${label}`);
   }
 
   _showToast(label) {
     this.hudToast.textContent = label;
     this.hudToast.classList.add('is-shown');
-    this.trimpToastTimer = 0.72;
+    this.toastTimer = 0.85;
   }
 
-  _triggerDeath() {
+  _showEventBanner(text) {
+    this.hudEvent.textContent = text;
+    this.hudEvent.classList.add('is-shown');
+    this.eventBannerTimer = 2.8;
+  }
+
+  _triggerDeath(killer) {
     this.state = 'dead';
     this.deathTimer = 0.68;
     this.controls.exitPointerLock();
     this.audio.playJumpscare();
 
     const pose = this.player.getCameraPose();
-    this.chaser.snapForJumpscare(pose);
+    killer.snapForJumpscare(pose);
     this.flashOverlay.style.opacity = '0.9';
     this.proxVignette.style.opacity = '0.92';
+    this.threatArrow.style.opacity = '0';
+    this.speedLines.style.opacity = '0';
 
-    const topSp = this.player.getDisplaySpeed();
     const peakSp = Math.round(this.player.topSpeed * 36);
-    const isNewBest = this.survivalTime > this.best.time;
-    if (isNewBest) this.best.time = this.survivalTime;
-    if (Math.max(topSp, peakSp) > this.best.speed) {
-      this.best.speed = Math.max(topSp, peakSp);
-    }
-    if (this.player.bestBhopChain > this.best.bhop) {
-      this.best.bhop = this.player.bestBhopChain;
-    }
-    saveJSON(BEST_KEY, this.best);
+    const prev = this._getMapBest(this.settings.mapId);
+    const isNewBest = this.survivalTime > prev.time;
+    this.bestByMap[this.settings.mapId] = {
+      time: Math.max(prev.time, this.survivalTime),
+      score: Math.max(prev.score || 0, this.score),
+      speed: Math.max(prev.speed || 0, peakSp),
+      bhop: Math.max(prev.bhop || 0, this.player.bestBhopChain),
+    };
+    saveJSON(BEST_KEY, this.bestByMap);
 
+    const preset = getMapPreset(this.settings.mapId);
+    this.deathMapName.textContent = preset.label.toUpperCase();
     this.deathTime.textContent = formatTime(this.survivalTime);
-    this.deathBest.textContent = formatTime(this.best.time);
+    this.deathBest.textContent = formatTime(this.bestByMap[this.settings.mapId].time);
+    this.deathScore.textContent = String(this.score);
     this.deathSpeed.textContent = `${peakSp} u/s`;
     this.deathBhop.textContent = `x${this.player.bestBhopChain}`;
     this.deathNewBest.style.display = isNewBest ? 'inline-block' : 'none';
 
-    // Briefly show the jumpscare face before revealing summary card
     setTimeout(() => {
       if (this.state === 'dead') {
         this._setScreens('dead');
@@ -487,19 +716,18 @@ class GameApp {
     const cs = w / N;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = 'rgba(18, 16, 11, 0.78)';
+    ctx.fillStyle = 'rgba(18, 16, 11, 0.8)';
     ctx.fillRect(0, 0, w, h);
 
-    // Draw walls
     for (let r = 0; r < N; r++) {
       const row = this.arena.layout[r] || '';
       for (let c = 0; c < N; c++) {
         const ch = row[c];
         if (ch === '#' || ch === 'C') {
-          ctx.fillStyle = ch === 'C' ? 'rgba(165, 158, 138, 0.52)' : 'rgba(198, 178, 112, 0.42)';
+          ctx.fillStyle = ch === 'C' ? 'rgba(165, 158, 138, 0.56)' : 'rgba(198, 178, 112, 0.44)';
           ctx.fillRect(c * cs, r * cs, cs, cs);
         } else if (ch === 'D') {
-          ctx.fillStyle = 'rgba(205, 162, 56, 0.45)';
+          ctx.fillStyle = 'rgba(205, 162, 56, 0.48)';
           ctx.fillRect(c * cs + 1, r * cs + 1, cs - 2, cs - 2);
         }
       }
@@ -510,12 +738,21 @@ class GameApp {
       ((wz + this.arena.halfWorld) / (N * this.arena.cellSize)) * h,
     ];
 
-    // Chaser blip
+    // Primary chaser blip
     const [cx, cy] = toPx(this.chaser.x, this.chaser.z);
     ctx.fillStyle = '#e04233';
     ctx.beginPath();
     ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
     ctx.fill();
+
+    // Optional echo chaser blip
+    if (this.echoChaser.active) {
+      const [ex, ey] = toPx(this.echoChaser.x, this.echoChaser.z);
+      ctx.fillStyle = '#ff9c92';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Player arrow
     const [px, py] = toPx(this.player.x, this.player.z);
@@ -533,10 +770,30 @@ class GameApp {
     ctx.restore();
   }
 
+  _updateThreatArrow(nearest) {
+    if (!this.settings.threatArrow || !nearest || nearest.distanceToPlayer > 15) {
+      this.threatArrow.style.opacity = '0';
+      return;
+    }
+    const dx = nearest.x - this.player.x;
+    const dz = nearest.z - this.player.z;
+    // Camera forward vector is (-sin(yaw), -cos(yaw)), right is (cos(yaw), -sin(yaw))
+    const sinY = Math.sin(this.player.yaw);
+    const cosY = Math.cos(this.player.yaw);
+    const localFwd = -dx * sinY - dz * cosY;
+    const localRight = dx * cosY - dz * sinY;
+    const angle = Math.atan2(localRight, localFwd); // 0 = ahead, PI = behind
+    // Fade in only when near/behind/side
+    const closeness = Math.max(0, 1 - nearest.distanceToPlayer / 15);
+    this.threatArrow.style.opacity = String((0.35 + closeness * 0.65).toFixed(2));
+    this.threatArrow.style.transform = `translate(-50%, -50%) rotate(${angle}rad)`;
+  }
+
   _handleResize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.camera.aspect = w / h;
+    this._syncViewportHeight();
+    const w = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+    const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }
@@ -547,18 +804,17 @@ class GameApp {
     this.lastFrameTime = now;
     this.elapsedTime += dt;
 
-    this.arena.updateFlicker(this.elapsedTime);
+    this.arena.updateFlicker(this.elapsedTime, this.bloodMoonActive);
 
     if (this.state === 'title') {
-      const cx = this.arena.toWorldX(11.0);
-      const cz = this.arena.toWorldZ(17.5);
+      const tc = this.arena.titleCam;
       const swayX = Math.sin(this.elapsedTime * 0.35) * 1.1;
       const swayY = Math.sin(this.elapsedTime * 0.7) * 0.07;
-      this.camera.position.set(cx + swayX, 1.85 + swayY, cz);
+      this.camera.position.set(tc.x + swayX, 1.85 + swayY, tc.z);
       this.camera.rotation.set(-0.015, swayX * -0.04, Math.sin(this.elapsedTime * 0.4) * 0.01);
       this.chaser.placeForTitlePreview(
-        cx - 0.8 + Math.sin(this.elapsedTime * 0.5) * 1.4,
-        cz - 20,
+        tc.chaserX + Math.sin(this.elapsedTime * 0.5) * 1.1,
+        tc.chaserZ,
         this.camera.position.x,
         this.camera.position.z
       );
@@ -593,10 +849,7 @@ class GameApp {
     const input = this.controls.sample();
     const diff = DIFFICULTIES[this.settings.difficulty] || DIFFICULTIES.classic;
 
-    // Smooth camera look & 180° quick-turn (for slide-redirects & checking behind!)
-    if (input.turn180) {
-      this.quickTurnRemaining = Math.PI;
-    }
+    if (input.turn180) this.quickTurnRemaining = Math.PI;
     if (this.quickTurnRemaining > 0) {
       const stepTurn = Math.min(this.quickTurnRemaining, dt * 15.5);
       this.player.yaw += stepTurn;
@@ -605,7 +858,7 @@ class GameApp {
     this.player.yaw -= input.lookDeltaX;
     this.player.pitch = Math.max(-1.42, Math.min(1.42, this.player.pitch - input.lookDeltaY));
 
-    // Fixed-timestep physics (120Hz substeps for buttery consistent bhop timing!)
+    // Fixed-timestep physics (120Hz substeps for consistent bhop feel)
     const fixedDt = 1 / 120;
     this.accumulator = Math.min(0.08, this.accumulator + dt);
     let firstStep = true;
@@ -630,12 +883,52 @@ class GameApp {
     this.arena.updateDoors(dt);
     this.survivalTime += dt;
 
-    // Update Chaser AI
-    const caught = this.chaser.update(dt, this.player, diff, this.survivalTime);
-    if (caught) {
-      this._triggerDeath();
+    // Periodic survival bonus (Nico's Nextbots style!)
+    if (this.survivalTime >= this.nextSurvivalBonusAt) {
+      this.nextSurvivalBonusAt += 10;
+      this._addScore(20, 'SURVIVED', 0);
+    }
+
+    // Blood Moon mid-run event
+    if (this.settings.eventsEnabled) {
+      if (!this.bloodMoonActive && this.survivalTime >= this.nextEventAt) {
+        this.bloodMoonActive = true;
+        this.bloodMoonTimer = 18;
+        this.nextEventAt = this.survivalTime + 55;
+        this._applyMapAtmosphere(getMapPreset(this.settings.mapId), true);
+        this.audio.playEventSting();
+        this._showEventBanner('BLOOD MOON');
+      } else if (this.bloodMoonActive) {
+        this.bloodMoonTimer -= dt;
+        if (this.bloodMoonTimer <= 0) {
+          this.bloodMoonActive = false;
+          this._applyMapAtmosphere(getMapPreset(this.settings.mapId), false);
+          this._showEventBanner('CLEAR');
+        }
+      }
+    }
+
+    const speedMult = this.bloodMoonActive ? 1.12 : 1.0;
+    const caughtMain = this.chaser.update(dt, this.player, diff, this.survivalTime, speedMult);
+    const caughtEcho = this.echoChaser.update(dt, this.player, diff, this.survivalTime, speedMult);
+    if (caughtMain || caughtEcho) {
+      this._triggerDeath(caughtMain ? this.chaser : this.echoChaser);
       this.renderer.render(this.scene, this.camera);
       return;
+    }
+
+    // Closest active threat for HUD, heartbeat, spatial audio, and threat chevron
+    const nearest =
+      this.echoChaser.active && this.echoChaser.distanceToPlayer < this.chaser.distanceToPlayer
+        ? this.echoChaser
+        : this.chaser;
+    const dist = nearest.distanceToPlayer;
+
+    // Close-call dodge bonus!
+    if (this.closeCallCooldown > 0) this.closeCallCooldown -= dt;
+    if (dist < 4.8 && this.closeCallCooldown <= 0 && this.player.getHorizontalSpeed() > 7.5) {
+      this.closeCallCooldown = 6.5;
+      this._addScore(10, 'CLOSE CALL', 5);
     }
 
     // Camera pose + speed-reactive FOV kick
@@ -648,19 +941,34 @@ class GameApp {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 10);
       this.camera.updateProjectionMatrix();
     }
-
     this.camera.position.set(pose.x, pose.y, pose.z);
     this.camera.rotation.set(pose.pitch, pose.yaw, pose.roll);
 
-    // Update 3D spatial uncanny voice audio
-    this.audio.updateSpatial(pose, this.chaser, diff, true);
+    // Uncanny 3D spatial voice audio (attached to closest chaser!)
+    this.audio.updateSpatial(pose, nearest, diff, true);
 
-    // Proximity horror tension feedback (subtle vignette & analog static grain)
-    const dist = this.chaser.distanceToPlayer;
+    // Proximity heartbeat audio pulse when within 12m
+    if (dist < 12.5) {
+      this.heartbeatTimer -= dt;
+      const intensity = Math.max(0, Math.min(1, 1 - dist / 12.5));
+      if (this.heartbeatTimer <= 0) {
+        this.audio.playHeartbeat(intensity);
+        this.heartbeatTimer = 1.02 - intensity * 0.52;
+      }
+    } else {
+      this.heartbeatTimer = 0.25;
+    }
+
+    // Speed lines FX when bunny-hopping / sliding / trimping fast (> 10.8 m/s ≈ 390 u/s)
+    const speedNorm = Math.max(0, Math.min(1, (horizSpeed - 10.5) / 7.5));
+    this.speedLines.style.opacity = String((speedNorm * 0.55).toFixed(2));
+
+    // Proximity & Blood Moon vignette FX
     const threat = Math.max(0, Math.min(1, 1 - dist / 20));
     const pulse = 0.85 + Math.sin(this.elapsedTime * (4.5 + threat * 7)) * 0.15;
     this.proxVignette.style.opacity = String((threat * threat * 0.72 * pulse).toFixed(3));
-    this.staticOverlay.style.opacity = String((Math.max(0, threat - 0.35) * 0.32).toFixed(3));
+    this.bloodVignette.style.opacity = this.bloodMoonActive ? '0.42' : '0';
+    this.staticOverlay.style.opacity = String((Math.max(0, threat - 0.35) * 0.34).toFixed(3));
 
     // HUD updates
     this.hudTimer.textContent = formatTime(this.survivalTime);
@@ -673,13 +981,16 @@ class GameApp {
     } else {
       this.hudBhop.classList.remove('is-shown');
     }
-    if (this.trimpToastTimer > 0) {
-      this.trimpToastTimer -= dt;
-      if (this.trimpToastTimer <= 0) {
-        this.hudToast.classList.remove('is-shown');
-      }
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.hudToast.classList.remove('is-shown');
+    }
+    if (this.eventBannerTimer > 0) {
+      this.eventBannerTimer -= dt;
+      if (this.eventBannerTimer <= 0) this.hudEvent.classList.remove('is-shown');
     }
 
+    this._updateThreatArrow(nearest);
     this._drawRadar();
     this.renderer.render(this.scene, this.camera);
   }

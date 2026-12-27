@@ -1,7 +1,9 @@
 import { ASSETS } from './config.js';
 
-// Uncanny 3D spatial voice engine (using ONLY the repo's Screenrecording_*.mp3 clips)
-// + subtle procedural movement foley. Zero background song or music.
+// Uncanny 3D spatial voice engine using all 15 normalized voice clips (11 Shorts cuts + 4 old clips)
+// with variable liminal looping modes (micro-stutter loops, slow-dragged tails, detuned echo repeats,
+// subtle tape-warble LFO, wall-occlusion low-pass muffling) + procedural movement foley.
+// Zero background music or song.
 export class GameAudio {
   constructor() {
     this.ctx = null;
@@ -23,6 +25,8 @@ export class GameAudio {
     this.voiceEnabled = true;
     this.voiceVolume = 0.95;
     this.sfxVolume = 0.55;
+    this.currentCloseness = 0;
+    this.warblePhase = 0;
   }
 
   async unlock() {
@@ -35,7 +39,7 @@ export class GameAudio {
       this.masterGain.gain.value = 1.0;
       this.masterGain.connect(this.ctx.destination);
 
-      // Voice chain: Source -> Occlusion Lowpass -> HRTF 3D Panner -> (dry + subtle hallway reverb) -> VoiceBus
+      // Voice chain: Source -> Occlusion Lowpass -> (dry + eerie hallway reverb) -> HRTF 3D Panner -> VoiceBus
       this.voiceBus = this.ctx.createGain();
       this.voiceBus.gain.value = this.voiceVolume;
       this.voiceBus.connect(this.masterGain);
@@ -43,23 +47,23 @@ export class GameAudio {
       this.panner = this.ctx.createPanner();
       this.panner.panningModel = 'HRTF';
       this.panner.distanceModel = 'inverse';
-      this.panner.refDistance = 4.2;
-      this.panner.maxDistance = 68;
-      this.panner.rolloffFactor = 1.25;
+      this.panner.refDistance = 4.4;
+      this.panner.maxDistance = 72;
+      this.panner.rolloffFactor = 1.22;
       this.panner.coneInnerAngle = 360;
       this.panner.connect(this.voiceBus);
 
       this.occlusionFilter = this.ctx.createBiquadFilter();
       this.occlusionFilter.type = 'lowpass';
       this.occlusionFilter.frequency.value = 14000;
-      this.occlusionFilter.Q.value = 0.7;
+      this.occlusionFilter.Q.value = 0.8;
       this.occlusionFilter.connect(this.panner);
 
-      // Lightweight procedural hallway impulse response (restrained, eerie space)
+      // Slightly darker, eerier hallway impulse response
       this.reverb = this.ctx.createConvolver();
-      this.reverb.buffer = this._createHallwayIR(1.25, 2.8);
+      this.reverb.buffer = this._createHallwayIR(1.65, 2.5);
       this.reverbSend = this.ctx.createGain();
-      this.reverbSend.gain.value = 0.16;
+      this.reverbSend.gain.value = 0.2;
       this.occlusionFilter.connect(this.reverbSend);
       this.reverbSend.connect(this.reverb);
       this.reverb.connect(this.panner);
@@ -93,7 +97,9 @@ export class GameAudio {
       const data = ir.getChannelData(ch);
       for (let i = 0; i < len; i++) {
         const t = i / len;
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * 0.45;
+        // Slight early-reflection shimmer for haunted hotel/corridor feel
+        const slap = i > rate * 0.085 && i < rate * 0.11 ? 0.28 : 0;
+        data[i] = (Math.random() * 2 - 1) * (Math.pow(1 - t, decay) * 0.44 + slap);
       }
     }
     return ir;
@@ -113,11 +119,11 @@ export class GameAudio {
     const results = [];
     for (const filename of ASSETS.voiceClips) {
       try {
-        const url = './' + encodeURIComponent(filename);
+        const url = './' + filename.split('/').map(encodeURIComponent).join('/');
         const res = await fetch(url);
         if (!res.ok) continue;
         const ab = await res.arrayBuffer();
-        if (ab.byteLength < 64) continue; // Ignore empty files safely
+        if (ab.byteLength < 64) continue;
         const decoded = await this.ctx.decodeAudioData(ab);
         results.push(decoded);
       } catch (err) {
@@ -156,6 +162,7 @@ export class GameAudio {
       this.nextVoiceAt = this.ctx.currentTime + 0.55;
     }
     this.lastClipIndex = -1;
+    this.warblePhase = 0;
   }
 
   updateSpatial(camPose, chaser, difficulty, isPlaying) {
@@ -191,28 +198,31 @@ export class GameAudio {
       this.panner.setPosition(chaser.x, chaser.y + 1.65, chaser.z);
     }
 
-    // Wall-occlusion low-pass muffling & subtle hallway reverb scaling
-    const targetCutoff = chaser.hasLOS ? 14500 : 720;
+    const closeness = Math.max(0, Math.min(1, 1 - chaser.distanceToPlayer / 34));
+    this.currentCloseness = closeness;
+
+    // Wall-occlusion low-pass muffling & haunting hallway reverb scaling
+    const targetCutoff = chaser.hasLOS ? 14200 : 680 + closeness * 240;
     this.occlusionFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
     const distNorm = Math.min(1, chaser.distanceToPlayer / 32);
-    const targetWet = chaser.hasLOS ? 0.09 + distNorm * 0.14 : 0.2 + distNorm * 0.12;
+    const targetWet = chaser.hasLOS ? 0.14 + distNorm * 0.18 : 0.28 + distNorm * 0.14;
     this.reverbSend.gain.setTargetAtTime(targetWet, now, 0.1);
 
-    // Restrained uncanny repetition scheduler
     if (!isPlaying || !this.voiceEnabled || this.buffers.length === 0) return;
 
     if (now >= this.nextVoiceAt) {
-      this._playUncannyUtterance(chaser.distanceToPlayer, difficulty.voiceVolume);
+      this._playUncannyLoopEvent(chaser.distanceToPlayer, difficulty.voiceVolume);
     }
   }
 
-  _playUncannyUtterance(distance, diffGain) {
+  _playUncannyLoopEvent(distance, diffGain) {
     if (!this.ctx || this.buffers.length === 0) return;
     const now = this.ctx.currentTime;
+    const closeness = Math.max(0, Math.min(1, 1 - distance / 34));
 
-    // Pick clip: 22% chance to eerily repeat the exact same clip back-to-back!
+    // Pick clip: 26% chance to eerily repeat the exact same clip back-to-back!
     let idx = 0;
-    if (this.lastClipIndex >= 0 && Math.random() < 0.22) {
+    if (this.lastClipIndex >= 0 && Math.random() < 0.26) {
       idx = this.lastClipIndex;
     } else if (this.buffers.length > 1) {
       do {
@@ -222,49 +232,115 @@ export class GameAudio {
     this.lastClipIndex = idx;
     const buf = this.buffers[idx];
 
-    // Subtle pitch drift (uncanny, NOT cartoon/demon distortion!)
-    let rate = 0.94 + Math.random() * 0.11; // natural range
-    const roll = Math.random();
-    if (roll < 0.16) rate = 0.85 + Math.random() * 0.06; // slightly dragged low
-    else if (roll > 0.88) rate = 1.07 + Math.random() * 0.06; // slightly tight high
+    // Choose one of 4 uncanny looping styles organically:
+    //   0..0.38 -> eerie slightly-warbled single line
+    //   0.38..0.64 -> stutter micro-loop (repeats clip/slice 2-3x with pitch drop!)
+    //   0.64..0.84 -> slow-dragged corridor line (0.78x-0.86x into reverb)
+    //   0.84..1.00 -> call-and-response echo loop (repeats once slightly detuned & muffled)
+    const modeRoll = Math.random();
+    const baseGain = (0.82 + Math.random() * 0.2) * diffGain;
+    let totalDuration = buf.duration;
 
-    const playGain = (0.8 + Math.random() * 0.22) * diffGain;
-    this._triggerClip(buf, now, rate, playGain, false);
-
-    // Occasional faint delayed echo ghost (~18% chance, restrained!)
-    if (Math.random() < 0.18) {
-      const ghostDelay = 0.18 + Math.random() * 0.12;
-      const ghostRate = rate * (0.94 + Math.random() * 0.06);
-      this._triggerClip(buf, now + ghostDelay, ghostRate, playGain * 0.26, false);
+    if (modeRoll < 0.38) {
+      // Subtle pitch wobble single line
+      const rate = 0.91 + Math.random() * 0.14;
+      this._triggerClip(buf, now, rate, baseGain, {
+        warbleCents: 12 + closeness * 16,
+      });
+      totalDuration = buf.duration / rate;
+    } else if (modeRoll < 0.64) {
+      // Uncanny stutter micro-loop (2 or 3 uneven repeats stepping slightly down in pitch)
+      const reps = Math.random() < 0.55 ? 2 : 3;
+      const sliceDur = buf.duration > 0.72 ? buf.duration * (0.48 + Math.random() * 0.22) : buf.duration;
+      let rate = 0.96 + Math.random() * 0.08;
+      let cursor = now;
+      for (let i = 0; i < reps; i++) {
+        const g = baseGain * Math.pow(0.76, i);
+        this._triggerClip(buf, cursor, rate, g, {
+          duration: sliceDur,
+          warbleCents: 10 + i * 8,
+          cutoff: i === 0 ? 0 : 2800 - i * 650,
+        });
+        const gap = (0.04 + Math.random() * 0.08) * (1 - closeness * 0.25);
+        cursor += sliceDur / rate + gap;
+        rate *= 0.93 + Math.random() * 0.03; // eerie subtle tape slowdown per loop
+      }
+      totalDuration = cursor - now;
+    } else if (modeRoll < 0.84) {
+      // Slow-dragged liminal voice floating through the hallway
+      const rate = 0.76 + Math.random() * 0.1;
+      this._triggerClip(buf, now, rate, baseGain * 0.96, {
+        warbleCents: 18 + closeness * 14,
+        cutoff: 4200,
+      });
+      totalDuration = buf.duration / rate;
+    } else {
+      // Back-to-back detuned echo loop
+      const rate1 = 0.96 + Math.random() * 0.08;
+      this._triggerClip(buf, now, rate1, baseGain, { warbleCents: 10 });
+      const echoDelay = 0.16 + Math.random() * 0.16;
+      const rate2 = rate1 * (Math.random() < 0.65 ? 0.91 : 1.07);
+      this._triggerClip(buf, now + echoDelay, rate2, baseGain * 0.42, {
+        warbleCents: 20,
+        cutoff: 2200,
+      });
+      totalDuration = Math.max(buf.duration / rate1, echoDelay + buf.duration / rate2);
     }
 
-    // Distance-paced uncanny interval (calmer far away, slightly tighter when close, never spammy)
-    const closeness = Math.max(0, Math.min(1, 1 - distance / 34));
-    const clipDur = buf.duration / rate;
-    const minGap = 1.15 - closeness * 0.62; // 1.15s far -> 0.53s close
-    const maxGap = 2.45 - closeness * 1.32; // 2.45s far -> 1.13s close
+    // Irregular uncanny pause between loop events (uneven rhythm prevents predictability)
+    const minGap = 0.95 - closeness * 0.56; // 0.95s far -> 0.39s close
+    const maxGap = 2.25 - closeness * 1.25; // 2.25s far -> 1.00s close
     const pause = minGap + Math.random() * (maxGap - minGap);
-    this.nextVoiceAt = now + clipDur + pause;
+    // Occasional slightly longer dead-air pause for dread (12% when far)
+    const dreadHold = closeness < 0.5 && Math.random() < 0.12 ? 0.9 : 0;
+    this.nextVoiceAt = now + totalDuration + pause + dreadHold;
   }
 
-  _triggerClip(buffer, startTime, rate, gainVal, bypassSpatial = false) {
+  _triggerClip(buffer, startTime, rate, gainVal, opts = {}) {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.value = rate;
+    src.playbackRate.setValueAtTime(rate, startTime);
+
+    // Subtle organic tape-warble detune drift across the utterance
+    if (opts.warbleCents) {
+      this.warblePhase += 1.3;
+      const d0 = Math.sin(this.warblePhase) * opts.warbleCents;
+      const d1 = -Math.sin(this.warblePhase + 0.8) * opts.warbleCents;
+      src.detune.setValueAtTime(d0, startTime);
+      src.detune.linearRampToValueAtTime(d1, startTime + Math.min(buffer.duration / rate, 0.9));
+    }
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(gainVal, startTime);
+    const dur = opts.duration ? Math.min(opts.duration, buffer.duration) : buffer.duration;
+    const playLen = dur / rate;
+    g.gain.setValueAtTime(0.001, startTime);
+    g.gain.linearRampToValueAtTime(gainVal, startTime + 0.012);
+    g.gain.setValueAtTime(gainVal, startTime + Math.max(0.02, playLen - 0.025));
+    g.gain.linearRampToValueAtTime(0.001, startTime + playLen);
 
+    let lastNode = g;
     src.connect(g);
-    if (bypassSpatial) {
-      g.connect(this.voiceBus);
+    if (opts.cutoff) {
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = opts.cutoff;
+      lastNode.connect(f);
+      lastNode = f;
+    }
+
+    if (opts.bypassSpatial) {
+      lastNode.connect(this.voiceBus);
     } else {
-      g.connect(this.occlusionFilter);
+      lastNode.connect(this.occlusionFilter);
     }
 
     this.activeSources.add(src);
     src.onended = () => this.activeSources.delete(src);
-    src.start(startTime);
+    if (opts.duration) {
+      src.start(startTime, 0, dur);
+    } else {
+      src.start(startTime);
+    }
   }
 
   playJumpscare() {
@@ -272,10 +348,21 @@ export class GameAudio {
     this.stopChaserVoices();
     const now = this.ctx.currentTime;
 
-    // Punchy slightly-lowered vocal sting right in your face
+    // Punchy slightly-lowered stuttered jumpscare voice right in your face
     if (this.buffers.length > 0) {
-      const longest = this.buffers.reduce((a, b) => (b.duration > a.duration ? b : a), this.buffers[0]);
-      this._triggerClip(longest, now, 0.91, 1.05, true);
+      const longest = this.buffers.reduce(
+        (a, b) => (b.duration > a.duration ? b : a),
+        this.buffers[0]
+      );
+      this._triggerClip(longest, now, 0.88, 1.05, {
+        bypassSpatial: true,
+        warbleCents: 24,
+      });
+      this._triggerClip(longest, now + 0.14, 0.78, 0.45, {
+        bypassSpatial: true,
+        duration: 0.42,
+        cutoff: 1900,
+      });
     }
 
     // Short tense low bass impact thump
@@ -449,5 +536,63 @@ export class GameAudio {
     g.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.035);
+  }
+
+  playBonusChime(pitchBoost = 0) {
+    if (!this.ctx || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    const base = 540 + pitchBoost * 45;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.25, now + 0.08);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.055, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  playHeartbeat(intensity) {
+    if (!this.ctx || this.sfxVolume <= 0.01 || intensity <= 0.05) return;
+    const now = this.ctx.currentTime;
+    const beat = (offset, freq, amp) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(30, now + offset + 0.14);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(amp * intensity, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.16);
+      osc.connect(g);
+      g.connect(this.sfxBus);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.18);
+    };
+    beat(0, 62, 0.28);
+    beat(0.17, 54, 0.2);
+  }
+
+  playEventSting() {
+    if (!this.ctx || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 1.15);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.exponentialRampToValueAtTime(120, now + 1.15);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 1.25);
   }
 }

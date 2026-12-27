@@ -2,28 +2,43 @@ import * as THREE from '../vendor/three.module.js';
 import { ASSETS } from './config.js';
 
 export class NextbotChaser {
-  constructor(scene, arena) {
+  constructor(scene, arena, options = {}) {
     this.scene = scene;
     this.arena = arena;
+    this.isEcho = !!options.isEcho;
+    this.speedScale = options.speedScale ?? 1.0;
+    this.spawnOffset = options.spawnOffset ?? 0;
     this.mesh = null;
     this.ready = false;
+    this.active = true;
 
     this.x = 0;
     this.y = 0;
     this.z = 0;
     this.vx = 0;
     this.vz = 0;
-    this.height = 3.05;
+    this.height = this.isEcho ? 2.85 : 3.05;
     this.width = this.height * ASSETS.chaserAspect;
 
     this.path = [];
     this.repathTimer = 0;
-    this.bobPhase = 0;
+    this.bobPhase = this.isEcho ? 2.2 : 0;
     this.jitterOffset = { x: 0, y: 0 };
     this.distanceToPlayer = 999;
     this.hasLOS = false;
 
     this._loadSprite();
+  }
+
+  setArena(arena) {
+    this.arena = arena;
+    this.path = [];
+    this.repathTimer = 0;
+  }
+
+  setActive(active) {
+    this.active = active;
+    if (this.mesh) this.mesh.visible = active;
   }
 
   _loadSprite() {
@@ -35,20 +50,23 @@ export class NextbotChaser {
         tex.anisotropy = 4;
         const mat = new THREE.MeshBasicMaterial({
           map: tex,
-          transparent: false,
+          transparent: this.isEcho,
+          opacity: this.isEcho ? 0.72 : 1.0,
+          color: this.isEcho ? 0xffa69e : 0xffffff,
           side: THREE.DoubleSide,
         });
         const geo = new THREE.PlaneGeometry(this.width, this.height);
         this.mesh = new THREE.Mesh(geo, mat);
+        this.mesh.visible = this.active;
         this.mesh.position.set(this.x, this.height / 2 + 0.08, this.z);
         this.scene.add(this.mesh);
         this.ready = true;
       },
       undefined,
       () => {
-        // Fallback plane if image fails to load for any reason
         const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
         this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(this.width, this.height), mat);
+        this.mesh.visible = this.active;
         this.scene.add(this.mesh);
         this.ready = true;
       }
@@ -56,16 +74,12 @@ export class NextbotChaser {
   }
 
   reset(playerX, playerZ) {
-    // Pick the farthest spawn point from the player
-    let best = this.arena.chaserSpawns[0];
-    let bestDist = -1;
-    for (const sp of this.arena.chaserSpawns) {
-      const d = Math.hypot(sp.x - playerX, sp.z - playerZ);
-      if (d > bestDist) {
-        bestDist = d;
-        best = sp;
-      }
-    }
+    // Pick farthest spawn points from player (offset allows 2nd chaser to flank from another corner!)
+    const sorted = [...this.arena.chaserSpawns].sort(
+      (a, b) =>
+        Math.hypot(b.x - playerX, b.z - playerZ) - Math.hypot(a.x - playerX, a.z - playerZ)
+    );
+    const best = sorted[this.spawnOffset % sorted.length] || sorted[0];
     this.x = best.x;
     this.y = 0;
     this.z = best.z;
@@ -73,15 +87,15 @@ export class NextbotChaser {
     this.vz = 0;
     this.path = [];
     this.repathTimer = 0;
-    this.distanceToPlayer = bestDist;
+    this.distanceToPlayer = Math.hypot(best.x - playerX, best.z - playerZ);
     this.hasLOS = false;
     if (this.mesh) {
+      this.mesh.visible = this.active;
       this.mesh.position.set(this.x, this.height / 2 + 0.08, this.z);
       this.mesh.scale.set(1, 1, 1);
     }
   }
 
-  // Place chaser ominously down a corridor for the live title screen preview
   placeForTitlePreview(x, z, camX, camZ) {
     this.x = x;
     this.z = z;
@@ -189,7 +203,11 @@ export class NextbotChaser {
     return [{ x: goalX, z: goalZ }];
   }
 
-  update(dt, player, difficulty, survivalTime) {
+  update(dt, player, difficulty, survivalTime, speedMult = 1.0) {
+    if (!this.active) {
+      this.distanceToPlayer = 999;
+      return false;
+    }
     const dxToP = player.x - this.x;
     const dzToP = player.z - this.z;
     const dist = Math.hypot(dxToP, dzToP);
@@ -197,10 +215,13 @@ export class NextbotChaser {
     this.hasLOS = this.arena.hasLineOfSight(this.x, this.z, player.x, player.z);
 
     // Gentle speed ramp over survival time so tension steadily builds
-    let speed = Math.min(
-      difficulty.maxSpeed,
-      difficulty.baseSpeed + survivalTime * difficulty.rampRate
-    );
+    let speed =
+      Math.min(
+        difficulty.maxSpeed,
+        difficulty.baseSpeed + survivalTime * difficulty.rampRate
+      ) *
+      this.speedScale *
+      speedMult;
     // Slight subtle catch-up only when very far away so the chase never goes completely dead
     if (dist > 34) {
       speed *= 1.18;

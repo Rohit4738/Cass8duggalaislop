@@ -8,7 +8,7 @@
   />
   <meta
     name="description"
-    content="First-person Nextbot chase game with Source-style bunny hopping, air-strafing, sliding, slope trimping, and 3D spatial uncanny voice audio. Playable on PC and mobile."
+    content="First-person Nextbot chase game with Source-style bunny hopping, air-strafing, sliding, slope trimping, 4 liminal maps (Hotel, Backrooms, Mall, Garage), and uncanny 3D spatial voice audio."
   />
   <meta name="theme-color" content="#1e1a10" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -27,7 +27,9 @@
   <main id="app" aria-label="CHASE game">
     <canvas id="game-canvas" aria-label="3D chase arena"></canvas>
 
-    <!-- Atmospheric & Proximity Layers -->
+    <!-- Atmospheric, Speed & Proximity Layers -->
+    <div id="speed-lines" aria-hidden="true"></div>
+    <div id="blood-vignette" aria-hidden="true"></div>
     <div id="prox-vignette" aria-hidden="true"></div>
     <div id="static-overlay" aria-hidden="true"></div>
     <div id="flash-overlay" aria-hidden="true"></div>
@@ -36,8 +38,12 @@
     <header id="hud" aria-live="polite">
       <div class="hud-top">
         <div class="hud-cluster">
-          <div id="hud-timer" class="hud-value hud-timer">00:00.0</div>
+          <div class="hud-row">
+            <div id="hud-timer" class="hud-value hud-timer">00:00.0</div>
+            <div id="hud-score" class="hud-score">0</div>
+          </div>
           <div class="hud-meta">
+            <span id="hud-map-label" class="hud-tag">HOTEL</span>
             <span id="hud-dist" class="hud-dist">42m</span>
             <span id="hud-light-dot" class="hud-light-indicator" title="Flashlight (F)"></span>
           </div>
@@ -62,7 +68,12 @@
         </div>
       </div>
 
+      <div id="hud-event" class="hud-event"></div>
+
       <div id="crosshair" aria-hidden="true"></div>
+      <div id="threat-arrow" aria-hidden="true">
+        <span></span>
+      </div>
 
       <div class="hud-center-alerts">
         <div id="hud-bhop" class="hud-bhop"></div>
@@ -104,19 +115,28 @@
       </div>
     </div>
 
-    <!-- Title Overlay (sits over live 3D Backrooms scene) -->
+    <!-- Title Overlay (sits over live 3D scene) -->
     <section id="title-screen" class="overlay is-visible" aria-labelledby="game-title">
       <div class="overlay-inner title-layout">
         <div class="title-block">
-          <div id="title-best" class="eyebrow">FIRST RUN</div>
+          <div id="title-best" class="eyebrow">HOTEL · FIRST RUN</div>
           <h1 id="game-title" class="game-title">CHASE</h1>
           <p class="subtitle">Don't let it reach you.</p>
         </div>
 
-        <div class="selector-group" role="group" aria-label="Difficulty">
-          <button type="button" class="seg-btn" data-difficulty="chill">Chill</button>
-          <button type="button" class="seg-btn is-active" data-difficulty="classic">Classic</button>
-          <button type="button" class="seg-btn" data-difficulty="relentless">Relentless</button>
+        <div class="selectors-stack">
+          <div class="selector-group" role="group" aria-label="Map">
+            <button type="button" class="seg-btn is-active" data-map="hotel">Hotel</button>
+            <button type="button" class="seg-btn" data-map="backrooms">Backrooms</button>
+            <button type="button" class="seg-btn" data-map="mall">Mall</button>
+            <button type="button" class="seg-btn" data-map="garage">Garage</button>
+          </div>
+
+          <div class="selector-group" role="group" aria-label="Difficulty">
+            <button type="button" class="seg-btn" data-difficulty="chill">Chill</button>
+            <button type="button" class="seg-btn is-active" data-difficulty="classic">Classic</button>
+            <button type="button" class="seg-btn" data-difficulty="relentless">Relentless</button>
+          </div>
         </div>
 
         <div class="cta-row">
@@ -147,6 +167,13 @@
             <button type="button" class="seg-btn is-active" data-difficulty="classic">Classic</button>
             <button type="button" class="seg-btn" data-difficulty="relentless">Relentless</button>
           </div>
+        </div>
+
+        <div class="selector-group compact map-row" role="group" aria-label="Map">
+          <button type="button" class="seg-btn is-active" data-map="hotel">Hotel</button>
+          <button type="button" class="seg-btn" data-map="backrooms">Backrooms</button>
+          <button type="button" class="seg-btn" data-map="mall">Mall</button>
+          <button type="button" class="seg-btn" data-map="garage">Garage</button>
         </div>
 
         <div class="settings-list">
@@ -189,12 +216,28 @@
               <span>Auto Sprint</span>
             </label>
             <label class="toggle-row">
+              <input id="set-double" type="checkbox" />
+              <span>2nd Chaser</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-events" type="checkbox" checked />
+              <span>Blood Moon</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-threat" type="checkbox" checked />
+              <span>Threat Arrow</span>
+            </label>
+            <label class="toggle-row">
               <input id="set-speedo" type="checkbox" checked />
               <span>Speedometer</span>
             </label>
             <label class="toggle-row">
               <input id="set-radar" type="checkbox" />
               <span>Mini Radar</span>
+            </label>
+            <label class="toggle-row">
+              <input id="set-autofull" type="checkbox" checked />
+              <span>Auto Full</span>
             </label>
             <label class="toggle-row">
               <input id="set-sound" type="checkbox" checked />
@@ -215,13 +258,17 @@
     <section id="death-screen" class="overlay death-overlay" aria-labelledby="death-title">
       <div class="overlay-inner panel">
         <div class="death-head">
+          <div>
+            <div id="death-map-name" class="death-map-name">HOTEL</div>
+            <h2 id="death-title">CAUGHT</h2>
+          </div>
           <span id="death-new-best" class="new-best-tag">NEW BEST</span>
-          <h2 id="death-title">CAUGHT</h2>
         </div>
 
         <dl class="stats-grid">
           <div><dt>SURVIVED</dt><dd id="death-time">00:00.0</dd></div>
           <div><dt>BEST</dt><dd id="death-best">00:00.0</dd></div>
+          <div><dt>SCORE</dt><dd id="death-score">0</dd></div>
           <div><dt>TOP SPEED</dt><dd id="death-speed">0 u/s</dd></div>
           <div><dt>BEST BHOP</dt><dd id="death-bhop">x0</dd></div>
         </dl>
@@ -229,6 +276,20 @@
         <div class="panel-actions">
           <button id="btn-retry" type="button" class="btn-primary">AGAIN</button>
           <button id="btn-death-title" type="button" class="btn-ghost">MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- iPhone Safari True Fullscreen Helper Modal -->
+    <section id="ios-fs-hint" class="overlay" aria-label="Fullscreen on iPhone">
+      <div class="overlay-inner panel ios-panel">
+        <h2>FULLSCREEN ON IPHONE</h2>
+        <p class="ios-copy">
+          Safari blocks true fullscreen in regular browser tabs. To remove all browser bars:
+          tap <strong>Share (↑)</strong> then <strong>Add to Home Screen</strong>, and open CHASE from your home screen.
+        </p>
+        <div class="panel-actions">
+          <button id="btn-ios-close" type="button" class="btn-primary">GOT IT</button>
         </div>
       </div>
     </section>

@@ -1,4 +1,4 @@
-// Exact repository asset paths (chaser voice lines cut & normalized from uploaded @duggalsaab007 Shorts).
+// Exact repository asset paths (11 @duggalsaab007 Shorts cuts + 4 normalized old Screenrecording clips).
 export const ASSETS = {
   chaserImage: 'RDT_20261228_0021018730463568127509992.webp',
   chaserAspect: 1080 / 1506,
@@ -14,8 +14,63 @@ export const ASSETS = {
     'audio/mystery_game_3.mp3',
     'audio/epic_mystery_game.mp3',
     'audio/epic_free_mystery_game.mp3',
+    'audio/old_1.mp3',
+    'audio/old_2.mp3',
+    'audio/old_3.mp3',
+    'audio/old_4.mp3',
   ],
 };
+
+export const MAPS = [
+  {
+    id: 'hotel',
+    label: 'Hotel',
+    shortDesc: 'Liminal corridors & grand lobby',
+    bgColor: 0x1b1210,
+    fogColor: 0x2d1c17,
+    fogDensity: 0.036,
+    hemiSky: 0xffd7a8,
+    hemiGround: 0x3b1d1c,
+    hemiIntensity: 0.92,
+    exposure: 1.12,
+  },
+  {
+    id: 'backrooms',
+    label: 'Backrooms',
+    shortDesc: 'Mono-yellow maze & atrium',
+    bgColor: 0x2a2415,
+    fogColor: 0x4b4227,
+    fogDensity: 0.036,
+    hemiSky: 0xf3e4b2,
+    hemiGround: 0x3b3421,
+    hemiIntensity: 0.88,
+    exposure: 1.08,
+  },
+  {
+    id: 'mall',
+    label: 'Mall',
+    shortDesc: 'Empty plaza & escalator ramps',
+    bgColor: 0x1b2426,
+    fogColor: 0x344649,
+    fogDensity: 0.028,
+    hemiSky: 0xd9f2f2,
+    hemiGround: 0x313c3e,
+    hemiIntensity: 0.96,
+    exposure: 1.1,
+  },
+  {
+    id: 'garage',
+    label: 'Garage',
+    shortDesc: 'Wide drift lanes & ramps',
+    bgColor: 0x191815,
+    fogColor: 0x2c2a24,
+    fogDensity: 0.032,
+    hemiSky: 0xf0d6a3,
+    hemiGround: 0x262522,
+    hemiIntensity: 0.84,
+    exposure: 1.1,
+  },
+];
 
 // Source / Nico's Nextbots inspired movement constants (meters/second scale).
 export const PHYSICS = {
@@ -56,7 +111,7 @@ export const MAP = {
   wallHeight: 4.2,
   gridSize: 28,
   ductClearance: 1.32, // Must slide/crouch underneath (eyeCrouch = 0.72).
-  catwalkHeight: 2.4,
+  catwalkHeight: 1.6,
 };
 
 export const DIFFICULTIES = {
@@ -90,11 +145,16 @@ export const DIFFICULTIES = {
 };
 
 export const DEFAULT_SETTINGS = {
+  mapId: 'hotel',
   difficulty: 'classic',
   mouseSensitivity: 1.0,
   touchSensitivity: 1.0,
   autoBhop: true,
   autoSprint: false,
+  autoFullscreen: true,
+  doubleTrouble: false,
+  eventsEnabled: true,
+  threatArrow: true,
   fov: 82,
   showSpeedometer: true,
   showRadar: false,
