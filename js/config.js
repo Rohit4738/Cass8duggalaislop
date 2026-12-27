@@ -1,12 +1,19 @@
-// Exact repository asset paths (the 0-byte 003218 clip is intentionally excluded).
+// Exact repository asset paths (chaser voice lines cut & normalized from uploaded @duggalsaab007 Shorts).
 export const ASSETS = {
   chaserImage: 'RDT_20261228_0021018730463568127509992.webp',
   chaserAspect: 1080 / 1506,
   voiceClips: [
-    'Screenrecording_20261228_003205 (trimmed by happyscribe.com).mp3',
-    'Screenrecording_20261228_003231-[AudioTrimmer.com].mp3',
-    'Screenrecording_20261228_003257-[AudioTrimmer.com].mp3',
-    'Screenrecording_20261228_003313-[AudioTrimmer.com].mp3',
+    'audio/epic_1.mp3',
+    'audio/epic_2.mp3',
+    'audio/epic_4.mp3',
+    'audio/epic_game.mp3',
+    'audio/epic_games_1.mp3',
+    'audio/epic_games_2.mp3',
+    'audio/mystery_game_1.mp3',
+    'audio/mystery_game_2.mp3',
+    'audio/mystery_game_3.mp3',
+    'audio/epic_mystery_game.mp3',
+    'audio/epic_free_mystery_game.mp3',
   ],
 };
 

@@ -210,9 +210,9 @@ export class GameAudio {
     if (!this.ctx || this.buffers.length === 0) return;
     const now = this.ctx.currentTime;
 
-    // Pick clip: 28% chance to eerily repeat the exact same clip back-to-back!
+    // Pick clip: 22% chance to eerily repeat the exact same clip back-to-back!
     let idx = 0;
-    if (this.lastClipIndex >= 0 && Math.random() < 0.28) {
+    if (this.lastClipIndex >= 0 && Math.random() < 0.22) {
       idx = this.lastClipIndex;
     } else if (this.buffers.length > 1) {
       do {
@@ -225,24 +225,24 @@ export class GameAudio {
     // Subtle pitch drift (uncanny, NOT cartoon/demon distortion!)
     let rate = 0.94 + Math.random() * 0.11; // natural range
     const roll = Math.random();
-    if (roll < 0.16) rate = 0.84 + Math.random() * 0.07; // slightly dragged low
-    else if (roll > 0.88) rate = 1.07 + Math.random() * 0.07; // slightly tight high
+    if (roll < 0.16) rate = 0.85 + Math.random() * 0.06; // slightly dragged low
+    else if (roll > 0.88) rate = 1.07 + Math.random() * 0.06; // slightly tight high
 
-    const playGain = (0.78 + Math.random() * 0.24) * diffGain;
+    const playGain = (0.8 + Math.random() * 0.22) * diffGain;
     this._triggerClip(buf, now, rate, playGain, false);
 
     // Occasional faint delayed echo ghost (~18% chance, restrained!)
     if (Math.random() < 0.18) {
       const ghostDelay = 0.18 + Math.random() * 0.12;
       const ghostRate = rate * (0.94 + Math.random() * 0.06);
-      this._triggerClip(buf, now + ghostDelay, ghostRate, playGain * 0.28, false);
+      this._triggerClip(buf, now + ghostDelay, ghostRate, playGain * 0.26, false);
     }
 
     // Distance-paced uncanny interval (calmer far away, slightly tighter when close, never spammy)
     const closeness = Math.max(0, Math.min(1, 1 - distance / 34));
     const clipDur = buf.duration / rate;
-    const minGap = 1.05 - closeness * 0.56; // 1.05s far -> 0.49s close
-    const maxGap = 2.35 - closeness * 1.25; // 2.35s far -> 1.10s close
+    const minGap = 1.15 - closeness * 0.62; // 1.15s far -> 0.53s close
+    const maxGap = 2.45 - closeness * 1.32; // 2.45s far -> 1.13s close
     const pause = minGap + Math.random() * (maxGap - minGap);
     this.nextVoiceAt = now + clipDur + pause;
   }
