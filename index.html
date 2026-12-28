@@ -44,6 +44,7 @@
           </div>
           <div class="hud-meta">
             <span id="hud-map-label" class="hud-tag">HOTEL</span>
+            <span id="hud-floor" class="hud-tag">F1</span>
             <span id="hud-dist" class="hud-dist">42m</span>
             <span id="hud-light-dot" class="hud-light-indicator" title="Flashlight (F)"></span>
           </div>
@@ -132,10 +133,18 @@
             <button type="button" class="seg-btn" data-map="garage">Garage</button>
           </div>
 
-          <div class="selector-group" role="group" aria-label="Difficulty">
-            <button type="button" class="seg-btn" data-difficulty="chill">Chill</button>
-            <button type="button" class="seg-btn is-active" data-difficulty="classic">Classic</button>
-            <button type="button" class="seg-btn" data-difficulty="relentless">Relentless</button>
+          <div class="selectors-row">
+            <div class="selector-group" role="group" aria-label="Nextbot">
+              <button type="button" class="seg-btn is-active" data-bot="horror">Horror</button>
+              <button type="button" class="seg-btn" data-bot="freaky">Freaky</button>
+              <button type="button" class="seg-btn" data-bot="both">Both</button>
+            </div>
+
+            <div class="selector-group" role="group" aria-label="Difficulty">
+              <button type="button" class="seg-btn" data-difficulty="chill">Chill</button>
+              <button type="button" class="seg-btn is-active" data-difficulty="classic">Classic</button>
+              <button type="button" class="seg-btn" data-difficulty="relentless">Relentless</button>
+            </div>
           </div>
         </div>
 
@@ -176,6 +185,12 @@
           <button type="button" class="seg-btn" data-map="garage">Garage</button>
         </div>
 
+        <div class="selector-group compact map-row" role="group" aria-label="Nextbot">
+          <button type="button" class="seg-btn is-active" data-bot="horror">Horror</button>
+          <button type="button" class="seg-btn" data-bot="freaky">Freaky</button>
+          <button type="button" class="seg-btn" data-bot="both">Both</button>
+        </div>
+
         <div class="settings-list">
           <label class="setting-row">
             <span>Mouse Look</span>
@@ -214,10 +229,6 @@
             <label class="toggle-row">
               <input id="set-autosprint" type="checkbox" />
               <span>Auto Sprint</span>
-            </label>
-            <label class="toggle-row">
-              <input id="set-double" type="checkbox" />
-              <span>2nd Chaser</span>
             </label>
             <label class="toggle-row">
               <input id="set-events" type="checkbox" checked />

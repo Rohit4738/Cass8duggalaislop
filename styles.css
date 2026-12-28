@@ -627,6 +627,13 @@ body.is-touch .hud-speed-wrap {
   max-width: 100%;
 }
 
+.selectors-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .selector-group {
   display: inline-flex;
   flex-wrap: wrap;

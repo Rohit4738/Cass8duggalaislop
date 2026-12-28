@@ -1,5 +1,24 @@
 // Exact repository asset paths (11 @duggalsaab007 Shorts cuts + 4 normalized old Screenrecording clips).
 export const ASSETS = {
+  bots: {
+    horror: {
+      id: 'horror',
+      label: 'Horror',
+      image: 'RDT_20261228_0021018730463568127509992.webp',
+      aspect: 1080 / 1506,
+      height: 3.05,
+      tint: 0xffffff,
+    },
+    freaky: {
+      id: 'freaky',
+      label: 'Freaky',
+      image: 'file_0000000015c482118aadd123cc5e1536.png',
+      aspect: 1523 / 1033,
+      height: 2.25,
+      tint: 0xffffff,
+    },
+  },
+  // Legacy alias kept for compatibility
   chaserImage: 'RDT_20261228_0021018730463568127509992.webp',
   chaserAspect: 1080 / 1506,
   voiceClips: [
@@ -25,22 +44,22 @@ export const MAPS = [
   {
     id: 'hotel',
     label: 'Hotel',
-    shortDesc: 'Liminal corridors & grand lobby',
-    bgColor: 0x1b1210,
-    fogColor: 0x2d1c17,
-    fogDensity: 0.036,
+    shortDesc: '3-story liminal atrium hotel',
+    bgColor: 0x1b110f,
+    fogColor: 0x2c1b16,
+    fogDensity: 0.025,
     hemiSky: 0xffd7a8,
     hemiGround: 0x3b1d1c,
-    hemiIntensity: 0.92,
-    exposure: 1.12,
+    hemiIntensity: 0.94,
+    exposure: 1.15,
   },
   {
     id: 'backrooms',
     label: 'Backrooms',
-    shortDesc: 'Mono-yellow maze & atrium',
+    shortDesc: 'Huge mono-yellow labyrinth',
     bgColor: 0x2a2415,
     fogColor: 0x4b4227,
-    fogDensity: 0.036,
+    fogDensity: 0.029,
     hemiSky: 0xf3e4b2,
     hemiGround: 0x3b3421,
     hemiIntensity: 0.88,
@@ -49,26 +68,26 @@ export const MAPS = [
   {
     id: 'mall',
     label: 'Mall',
-    shortDesc: 'Empty plaza & escalator ramps',
+    shortDesc: '2-floor cross-wing shopping plaza',
     bgColor: 0x1b2426,
-    fogColor: 0x344649,
-    fogDensity: 0.028,
+    fogColor: 0x334548,
+    fogDensity: 0.022,
     hemiSky: 0xd9f2f2,
     hemiGround: 0x313c3e,
-    hemiIntensity: 0.96,
-    exposure: 1.1,
+    hemiIntensity: 0.98,
+    exposure: 1.12,
   },
   {
     id: 'garage',
     label: 'Garage',
-    shortDesc: 'Wide drift lanes & ramps',
+    shortDesc: '2-deck concrete parking lot',
     bgColor: 0x191815,
     fogColor: 0x2c2a24,
-    fogDensity: 0.032,
+    fogDensity: 0.026,
     hemiSky: 0xf0d6a3,
     hemiGround: 0x262522,
-    hemiIntensity: 0.84,
-    exposure: 1.1,
+    hemiIntensity: 0.86,
+    exposure: 1.12,
   },
 ];
 
@@ -95,23 +114,23 @@ export const PHYSICS = {
   stopSpeed: 2.6,
   airAccel: 16.0,
   airWishCap: 1.38, // Tight cap for genuine Source air-strafe speed gains.
-  jumpSpeed: 8.2,
+  jumpSpeed: 8.6,
   bhopGraceWindow: 0.14, // Skip friction right on landing when hopping cleanly.
   bhopBonusSpeed: 0.55,
-  bhopMaxSpeed: 22.5,
+  bhopMaxSpeed: 23.0,
   coyoteTime: 0.09,
   jumpBuffer: 0.13,
   trimpBoost: 1.18,
-  stepHeight: 0.36,
+  stepHeight: 0.42,
   unitsPerMeter: 36, // Display speedometer in Source-like u/s.
 };
 
 export const MAP = {
   cellSize: 4.0,
-  wallHeight: 4.2,
-  gridSize: 28,
+  floorHeight: 4.0,
+  wallHeight: 4.0,
   ductClearance: 1.32, // Must slide/crouch underneath (eyeCrouch = 0.72).
-  catwalkHeight: 1.6,
+  railingHeight: 1.05, // Low balcony rail — can jump over to drop down floors!
 };
 
 export const DIFFICULTIES = {
@@ -121,7 +140,7 @@ export const DIFFICULTIES = {
     baseSpeed: 6.9,
     maxSpeed: 8.9,
     rampRate: 0.018,
-    catchDist: 1.18,
+    catchDist: 1.22,
     voiceVolume: 0.9,
   },
   classic: {
@@ -130,7 +149,7 @@ export const DIFFICULTIES = {
     baseSpeed: 8.4,
     maxSpeed: 11.4,
     rampRate: 0.032,
-    catchDist: 1.28,
+    catchDist: 1.32,
     voiceVolume: 1.0,
   },
   relentless: {
@@ -139,20 +158,20 @@ export const DIFFICULTIES = {
     baseSpeed: 9.8,
     maxSpeed: 13.6,
     rampRate: 0.048,
-    catchDist: 1.36,
+    catchDist: 1.4,
     voiceVolume: 1.0,
   },
 };
 
 export const DEFAULT_SETTINGS = {
   mapId: 'hotel',
+  botMode: 'horror', // 'horror' | 'freaky' | 'both'
   difficulty: 'classic',
   mouseSensitivity: 1.0,
   touchSensitivity: 1.0,
   autoBhop: true,
   autoSprint: false,
   autoFullscreen: true,
-  doubleTrouble: false,
   eventsEnabled: true,
   threatArrow: true,
   fov: 82,

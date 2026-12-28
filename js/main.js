@@ -42,6 +42,9 @@ class GameApp {
     if (!MAPS.some((m) => m.id === this.settings.mapId)) {
       this.settings.mapId = 'hotel';
     }
+    if (!['horror', 'freaky', 'both'].includes(this.settings.botMode)) {
+      this.settings.botMode = 'horror';
+    }
     this.bestByMap = loadJSON(BEST_KEY, {});
 
     this.survivalTime = 0;
@@ -58,6 +61,7 @@ class GameApp {
     this.nextEventAt = 38;
     this.heartbeatTimer = 0;
     this.eventBannerTimer = 0;
+    this.glitchFlashTimer = 0;
 
     this.lastFrameTime = performance.now();
     this.accumulator = 0;
@@ -98,6 +102,7 @@ class GameApp {
     this.hudToast = document.getElementById('hud-toast');
     this.hudEvent = document.getElementById('hud-event');
     this.hudDist = document.getElementById('hud-dist');
+    this.hudFloor = document.getElementById('hud-floor');
     this.hudMapLabel = document.getElementById('hud-map-label');
     this.hudLightDot = document.getElementById('hud-light-dot');
     this.threatArrow = document.getElementById('threat-arrow');
@@ -136,14 +141,15 @@ class GameApp {
   }
 
   _initRenderer() {
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches;
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: !window.matchMedia('(pointer: coarse)').matches,
+      antialias: !isCoarse,
       powerPreference: 'high-performance',
     });
     const vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
     const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarse ? 1.5 : 2));
     this.renderer.setSize(vw, vh);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -151,13 +157,13 @@ class GameApp {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1b1210);
-    this.scene.fog = new THREE.FogExp2(0x2d1c17, 0.036);
+    this.scene.fog = new THREE.FogExp2(0x2d1c17, 0.025);
 
     this.camera = new THREE.PerspectiveCamera(
       this.settings.fov,
       vw / Math.max(1, vh),
       0.1,
-      96
+      120
     );
     this.camera.rotation.order = 'YXZ';
 
@@ -165,7 +171,7 @@ class GameApp {
     this.scene.add(this.hemiLight);
 
     // Handheld flashlight attached to camera
-    this.flashlight = new THREE.SpotLight(0xfff4d6, 0, 34, Math.PI * 0.25, 0.55, 1.3);
+    this.flashlight = new THREE.SpotLight(0xfff4d6, 0, 38, Math.PI * 0.25, 0.55, 1.25);
     this.flashlight.position.set(0.18, -0.14, 0);
     this.flashlightTarget = new THREE.Object3D();
     this.flashlightTarget.position.set(0, -0.05, -8);
@@ -207,19 +213,46 @@ class GameApp {
       },
     });
 
-    this.chaser = new NextbotChaser(this.scene, this.arena, {
-      isEcho: false,
-      speedScale: 1.0,
-      spawnOffset: 0,
-    });
-    this.echoChaser = new NextbotChaser(this.scene, this.arena, {
-      isEcho: true,
-      speedScale: 0.89,
-      spawnOffset: 1,
-    });
-    this.echoChaser.setActive(false);
+    const onGlitch = () => {
+      this.audio.playGlitchMaterialize();
+      this.glitchFlashTimer = 0.55;
+    };
 
+    this.chaser = new NextbotChaser(this.scene, this.arena, {
+      botId: this.settings.botMode === 'freaky' ? 'freaky' : 'horror',
+      speedScale: 1.0,
+      onGlitchMaterialize: onGlitch,
+    });
+    this.secondaryChaser = new NextbotChaser(this.scene, this.arena, {
+      botId: 'freaky',
+      speedScale: 0.94,
+      onGlitchMaterialize: onGlitch,
+    });
+    this._syncBotMode(false);
     this._setupTitlePose();
+  }
+
+  _syncBotMode(respawnInPlay = true) {
+    const mode = this.settings.botMode;
+    if (mode === 'horror') {
+      this.chaser.setBotType('horror');
+      this.chaser.setActive(true);
+      this.secondaryChaser.setActive(false);
+    } else if (mode === 'freaky') {
+      this.chaser.setBotType('freaky');
+      this.chaser.setActive(true);
+      this.secondaryChaser.setActive(false);
+    } else {
+      this.chaser.setBotType('horror');
+      this.chaser.setActive(true);
+      this.secondaryChaser.setBotType('freaky');
+      this.secondaryChaser.setActive(true);
+      if (respawnInPlay && this.state === 'playing') {
+        this.secondaryChaser.reset(this.player.x, this.player.y, this.player.z, [
+          { x: this.chaser.x, z: this.chaser.z },
+        ]);
+      }
+    }
   }
 
   _applyMapAtmosphere(preset, bloodMoon) {
@@ -254,10 +287,12 @@ class GameApp {
     this.player.arena = this.arena;
     this.player.reset();
     this.chaser.setArena(this.arena);
-    this.echoChaser.setArena(this.arena);
-    this.chaser.reset(this.player.x, this.player.z);
-    this.echoChaser.reset(this.player.x, this.player.z);
-    this.echoChaser.setActive(false);
+    this.secondaryChaser.setArena(this.arena);
+    this.chaser.reset(this.player.x, this.player.y, this.player.z);
+    this.secondaryChaser.reset(this.player.x, this.player.y, this.player.z, [
+      { x: this.chaser.x, z: this.chaser.z },
+    ]);
+    this._syncBotMode(false);
 
     if (this.state === 'title') {
       this._setupTitlePose();
@@ -370,6 +405,17 @@ class GameApp {
       });
     });
 
+    // Nextbot mode selector (Horror | Freaky | Both)
+    document.querySelectorAll('[data-bot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.settings.botMode = btn.dataset.bot;
+        saveJSON(STORAGE_KEY, this.settings);
+        this._syncBotMode(true);
+        if (this.state === 'title') this._setupTitlePose();
+        this._applySettingsToUI();
+      });
+    });
+
     const bindRange = (id, key, fmtId, fmtFn) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -389,10 +435,6 @@ class GameApp {
       el.addEventListener('change', () => {
         this.settings[key] = el.checked;
         saveJSON(STORAGE_KEY, this.settings);
-        if (key === 'doubleTrouble' && this.state === 'playing') {
-          this.echoChaser.setActive(el.checked);
-          if (el.checked) this.echoChaser.reset(this.player.x, this.player.z);
-        }
         this._applySettingsToUI();
       });
     };
@@ -404,7 +446,6 @@ class GameApp {
     bindToggle('set-autobhop', 'autoBhop');
     bindToggle('set-autosprint', 'autoSprint');
     bindToggle('set-autofull', 'autoFullscreen');
-    bindToggle('set-double', 'doubleTrouble');
     bindToggle('set-events', 'eventsEnabled');
     bindToggle('set-threat', 'threatArrow');
     bindToggle('set-speedo', 'showSpeedometer');
@@ -422,6 +463,9 @@ class GameApp {
     });
     document.querySelectorAll('[data-map]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.map === this.settings.mapId);
+    });
+    document.querySelectorAll('[data-bot]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.bot === this.settings.botMode);
     });
 
     const setVal = (id, v) => {
@@ -448,7 +492,6 @@ class GameApp {
     setCheck('set-autobhop', this.settings.autoBhop);
     setCheck('set-autosprint', this.settings.autoSprint);
     setCheck('set-autofull', this.settings.autoFullscreen);
-    setCheck('set-double', this.settings.doubleTrouble);
     setCheck('set-events', this.settings.eventsEnabled);
     setCheck('set-threat', this.settings.threatArrow);
     setCheck('set-speedo', this.settings.showSpeedometer);
@@ -465,6 +508,9 @@ class GameApp {
     if (this.hudMapLabel) {
       this.hudMapLabel.textContent = preset.label.toUpperCase();
     }
+    if (this.hudFloor) {
+      this.hudFloor.style.display = this.arena.numFloors > 1 ? '' : 'none';
+    }
     const best = this._getMapBest(this.settings.mapId);
     if (this.titleBest) {
       this.titleBest.textContent =
@@ -476,10 +522,23 @@ class GameApp {
 
   _setupTitlePose() {
     const tc = this.arena.titleCam;
-    this.camera.position.set(tc.x, 1.85, tc.z);
+    this.camera.position.set(tc.x, tc.y, tc.z);
     this.camera.rotation.set(-0.02, 0.04, 0);
-    this.chaser.placeForTitlePreview(tc.chaserX, tc.chaserZ, tc.x, tc.z);
-    this.echoChaser.setActive(false);
+    if (this.settings.botMode === 'both') {
+      this.chaser.placeForTitlePreview(tc.chaserX - 2.6, tc.chaserY, tc.chaserZ, tc.x, tc.y, tc.z);
+      this.secondaryChaser.setActive(true);
+      this.secondaryChaser.placeForTitlePreview(
+        tc.chaserX + 2.6,
+        tc.chaserY,
+        tc.chaserZ - 1.5,
+        tc.x,
+        tc.y,
+        tc.z
+      );
+    } else {
+      this.chaser.placeForTitlePreview(tc.chaserX, tc.chaserY, tc.chaserZ, tc.x, tc.y, tc.z);
+      this.secondaryChaser.setActive(false);
+    }
   }
 
   _setScreens(mode) {
@@ -494,9 +553,13 @@ class GameApp {
   startGame(tryLockPointer = true) {
     this.audio.unlock();
     this.player.reset();
-    this.chaser.reset(this.player.x, this.player.z);
-    this.echoChaser.setActive(!!this.settings.doubleTrouble);
-    this.echoChaser.reset(this.player.x, this.player.z);
+    this._syncBotMode(false);
+    this.chaser.reset(this.player.x, this.player.y, this.player.z);
+    if (this.secondaryChaser.active) {
+      this.secondaryChaser.reset(this.player.x, this.player.y, this.player.z, [
+        { x: this.chaser.x, z: this.chaser.z },
+      ]);
+    }
     this.audio.resetScheduler();
 
     this.survivalTime = 0;
@@ -507,6 +570,7 @@ class GameApp {
     this.bloodMoonTimer = 0;
     this.nextEventAt = 38;
     this.eventBannerTimer = 0;
+    this.glitchFlashTimer = 0;
     this.deathTimer = 0;
     this.quickTurnRemaining = 0;
     this.toastTimer = 0;
@@ -714,21 +778,29 @@ class GameApp {
     const h = this.radarCanvas.height;
     const N = this.arena.gridSize;
     const cs = w / N;
+    const curFloor = this.arena.toFloor(this.player.y);
+    const grid = this.arena.floors[curFloor] || this.arena.layout;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = 'rgba(18, 16, 11, 0.8)';
+    ctx.fillStyle = 'rgba(18, 16, 11, 0.84)';
     ctx.fillRect(0, 0, w, h);
 
     for (let r = 0; r < N; r++) {
-      const row = this.arena.layout[r] || '';
+      const row = grid[r];
       for (let c = 0; c < N; c++) {
         const ch = row[c];
-        if (ch === '#' || ch === 'C') {
-          ctx.fillStyle = ch === 'C' ? 'rgba(165, 158, 138, 0.56)' : 'rgba(198, 178, 112, 0.44)';
+        if (ch === ' ') {
+          ctx.fillStyle = 'rgba(8, 7, 5, 0.65)';
+          ctx.fillRect(c * cs, r * cs, cs, cs);
+        } else if (ch === '#' || ch === 'C') {
+          ctx.fillStyle = ch === 'C' ? 'rgba(165, 158, 138, 0.6)' : 'rgba(198, 178, 112, 0.48)';
+          ctx.fillRect(c * cs, r * cs, cs, cs);
+        } else if (ch === 'R') {
+          ctx.fillStyle = 'rgba(227, 200, 114, 0.25)';
           ctx.fillRect(c * cs, r * cs, cs, cs);
         } else if (ch === 'D') {
-          ctx.fillStyle = 'rgba(205, 162, 56, 0.48)';
-          ctx.fillRect(c * cs + 1, r * cs + 1, cs - 2, cs - 2);
+          ctx.fillStyle = 'rgba(205, 162, 56, 0.56)';
+          ctx.fillRect(c * cs + 1, r * cs + 1, Math.max(1, cs - 1), Math.max(1, cs - 1));
         }
       }
     }
@@ -739,18 +811,20 @@ class GameApp {
     ];
 
     // Primary chaser blip
-    const [cx, cy] = toPx(this.chaser.x, this.chaser.z);
-    ctx.fillStyle = '#e04233';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Optional echo chaser blip
-    if (this.echoChaser.active) {
-      const [ex, ey] = toPx(this.echoChaser.x, this.echoChaser.z);
-      ctx.fillStyle = '#ff9c92';
+    if (this.chaser.active) {
+      const [cx, cy] = toPx(this.chaser.x, this.chaser.z);
+      ctx.fillStyle = this.chaser.botId === 'freaky' ? '#f278b6' : '#e04233';
       ctx.beginPath();
-      ctx.arc(ex, ey, 3.6, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 4.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Secondary chaser blip (Both mode)
+    if (this.secondaryChaser.active) {
+      const [ex, ey] = toPx(this.secondaryChaser.x, this.secondaryChaser.z);
+      ctx.fillStyle = '#f278b6';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 3.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -810,14 +884,35 @@ class GameApp {
       const tc = this.arena.titleCam;
       const swayX = Math.sin(this.elapsedTime * 0.35) * 1.1;
       const swayY = Math.sin(this.elapsedTime * 0.7) * 0.07;
-      this.camera.position.set(tc.x + swayX, 1.85 + swayY, tc.z);
+      this.camera.position.set(tc.x + swayX, tc.y + swayY, tc.z);
       this.camera.rotation.set(-0.015, swayX * -0.04, Math.sin(this.elapsedTime * 0.4) * 0.01);
-      this.chaser.placeForTitlePreview(
-        tc.chaserX + Math.sin(this.elapsedTime * 0.5) * 1.1,
-        tc.chaserZ,
-        this.camera.position.x,
-        this.camera.position.z
-      );
+      if (this.settings.botMode === 'both') {
+        this.chaser.placeForTitlePreview(
+          tc.chaserX - 2.6 + Math.sin(this.elapsedTime * 0.5) * 0.6,
+          tc.chaserY,
+          tc.chaserZ,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z
+        );
+        this.secondaryChaser.placeForTitlePreview(
+          tc.chaserX + 2.6 - Math.sin(this.elapsedTime * 0.5) * 0.6,
+          tc.chaserY,
+          tc.chaserZ - 1.5,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z
+        );
+      } else {
+        this.chaser.placeForTitlePreview(
+          tc.chaserX + Math.sin(this.elapsedTime * 0.5) * 1.1,
+          tc.chaserY,
+          tc.chaserZ,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z
+        );
+      }
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -910,17 +1005,18 @@ class GameApp {
 
     const speedMult = this.bloodMoonActive ? 1.12 : 1.0;
     const caughtMain = this.chaser.update(dt, this.player, diff, this.survivalTime, speedMult);
-    const caughtEcho = this.echoChaser.update(dt, this.player, diff, this.survivalTime, speedMult);
-    if (caughtMain || caughtEcho) {
-      this._triggerDeath(caughtMain ? this.chaser : this.echoChaser);
+    const caughtSec = this.secondaryChaser.update(dt, this.player, diff, this.survivalTime, speedMult);
+    if (caughtMain || caughtSec) {
+      this._triggerDeath(caughtMain ? this.chaser : this.secondaryChaser);
       this.renderer.render(this.scene, this.camera);
       return;
     }
 
     // Closest active threat for HUD, heartbeat, spatial audio, and threat chevron
     const nearest =
-      this.echoChaser.active && this.echoChaser.distanceToPlayer < this.chaser.distanceToPlayer
-        ? this.echoChaser
+      this.secondaryChaser.active &&
+      this.secondaryChaser.distanceToPlayer < this.chaser.distanceToPlayer
+        ? this.secondaryChaser
         : this.chaser;
     const dist = nearest.distanceToPlayer;
 
@@ -947,7 +1043,7 @@ class GameApp {
     // Uncanny 3D spatial voice audio (attached to closest chaser!)
     this.audio.updateSpatial(pose, nearest, diff, true);
 
-    // Proximity heartbeat audio pulse when within 12m
+    // Proximity heartbeat audio pulse when within 12.5m
     if (dist < 12.5) {
       this.heartbeatTimer -= dt;
       const intensity = Math.max(0, Math.min(1, 1 - dist / 12.5));
@@ -959,22 +1055,31 @@ class GameApp {
       this.heartbeatTimer = 0.25;
     }
 
-    // Speed lines FX when bunny-hopping / sliding / trimping fast (> 10.8 m/s ≈ 390 u/s)
+    // Speed lines FX when bunny-hopping / sliding / trimping fast (> 10.5 m/s ≈ 380 u/s)
     const speedNorm = Math.max(0, Math.min(1, (horizSpeed - 10.5) / 7.5));
     this.speedLines.style.opacity = String((speedNorm * 0.55).toFixed(2));
+
+    // Brief analog static spike when Nextbot glitches/dithers in front of player!
+    if (this.glitchFlashTimer > 0) this.glitchFlashTimer -= dt;
+    const glitchStatic = Math.max(0, this.glitchFlashTimer) * 0.55;
 
     // Proximity & Blood Moon vignette FX
     const threat = Math.max(0, Math.min(1, 1 - dist / 20));
     const pulse = 0.85 + Math.sin(this.elapsedTime * (4.5 + threat * 7)) * 0.15;
     this.proxVignette.style.opacity = String((threat * threat * 0.72 * pulse).toFixed(3));
     this.bloodVignette.style.opacity = this.bloodMoonActive ? '0.42' : '0';
-    this.staticOverlay.style.opacity = String((Math.max(0, threat - 0.35) * 0.34).toFixed(3));
+    this.staticOverlay.style.opacity = String(
+      Math.min(0.65, Math.max(0, threat - 0.35) * 0.34 + glitchStatic).toFixed(3)
+    );
 
     // HUD updates
     this.hudTimer.textContent = formatTime(this.survivalTime);
     this.hudSpeed.textContent = String(this.player.getDisplaySpeed());
     this.hudDist.textContent = `${Math.max(1, Math.round(dist))}m`;
     this.hudDist.classList.toggle('is-danger', dist < 10);
+    if (this.hudFloor && this.arena.numFloors > 1) {
+      this.hudFloor.textContent = `F${this.arena.toFloor(this.player.y) + 1}`;
+    }
     if (this.player.bhopChain >= 2) {
       this.hudBhop.textContent = `BHOP x${this.player.bhopChain}`;
       this.hudBhop.classList.add('is-shown');

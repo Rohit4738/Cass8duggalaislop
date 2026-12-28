@@ -1,14 +1,106 @@
 import * as THREE from '../vendor/three.module.js';
 import { ASSETS } from './config.js';
 
+// Custom GLSL ShaderMaterial for creepy ordered-dither glitch materialize effect!
+// When uProgress goes 0 -> 1, the PNG literally dithers out of thin air with horizontal
+// CRT slice jitter and subtle RGB edge flicker before locking crisp & solid at 1.0.
+function createDitherMaterial(texture, tintHex = 0xffffff, baseOpacity = 1.0) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: texture },
+      uProgress: { value: 1.0 },
+      uTime: { value: 0.0 },
+      uTint: { value: new THREE.Color(tintHex) },
+      uBaseOpacity: { value: baseOpacity },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uProgress;
+      uniform float uTime;
+      uniform vec3 uTint;
+      uniform float uBaseOpacity;
+      varying vec2 vUv;
+
+      float hash(float n) {
+        return fract(sin(n) * 43758.5453123);
+      }
+
+      // 4x4 Bayer ordered dither threshold
+      float bayer4(vec2 p) {
+        vec2 f = floor(mod(p, 4.0));
+        float i = f.x + f.y * 4.0;
+        if (i < 0.5) return 0.0 / 16.0;
+        if (i < 1.5) return 8.0 / 16.0;
+        if (i < 2.5) return 2.0 / 16.0;
+        if (i < 3.5) return 10.0 / 16.0;
+        if (i < 4.5) return 12.0 / 16.0;
+        if (i < 5.5) return 4.0 / 16.0;
+        if (i < 6.5) return 14.0 / 16.0;
+        if (i < 7.5) return 6.0 / 16.0;
+        if (i < 8.5) return 3.0 / 16.0;
+        if (i < 9.5) return 11.0 / 16.0;
+        if (i < 10.5) return 1.0 / 16.0;
+        if (i < 11.5) return 9.0 / 16.0;
+        if (i < 12.5) return 15.0 / 16.0;
+        if (i < 13.5) return 7.0 / 16.0;
+        if (i < 14.5) return 13.0 / 16.0;
+        return 5.0 / 16.0;
+      }
+
+      void main() {
+        float glitchAmt = 1.0 - clamp(uProgress, 0.0, 1.0);
+        vec2 uv = vUv;
+
+        if (glitchAmt > 0.02) {
+          // Horizontal scanline slice jitter while materializing
+          float band = floor(uv.y * 28.0 + uTime * 22.0);
+          float n = hash(band + floor(uTime * 18.0));
+          float shift = (n - 0.5) * 0.24 * glitchAmt * glitchAmt;
+          if (n > 0.62) uv.x += shift;
+          // Ordered pixel-grid dither dissolve out of thin air
+          float threshold = bayer4(gl_FragCoord.xy * 0.5);
+          float noiseMix = hash(floor(uv.y * 64.0) * 13.1 + floor(uv.x * 64.0) * 7.7 + floor(uTime * 12.0)) * 0.22;
+          if (uProgress < threshold + noiseMix * glitchAmt) discard;
+        }
+
+        vec4 col = texture2D(uMap, clamp(uv, 0.0, 1.0));
+        if (glitchAmt > 0.04) {
+          // Brief faint chromatic fringe during glitch materialize
+          float off = 0.016 * glitchAmt;
+          float r = texture2D(uMap, clamp(uv + vec2(off, 0.0), 0.0, 1.0)).r;
+          float b = texture2D(uMap, clamp(uv - vec2(off, 0.0), 0.0, 1.0)).b;
+          col.r = mix(col.r, r, 0.65);
+          col.b = mix(col.b, b, 0.65);
+          // Subtle pale cyan/white static pulse right as pixels materialize
+          col.rgb = mix(col.rgb, vec3(0.95, 0.96, 1.0), glitchAmt * 0.22);
+        }
+
+        gl_FragColor = vec4(col.rgb * uTint, col.a * uBaseOpacity);
+      }
+    `,
+  });
+}
+
 export class NextbotChaser {
   constructor(scene, arena, options = {}) {
     this.scene = scene;
     this.arena = arena;
-    this.isEcho = !!options.isEcho;
+    this.botId = options.botId || 'horror'; // 'horror' | 'freaky'
     this.speedScale = options.speedScale ?? 1.0;
-    this.spawnOffset = options.spawnOffset ?? 0;
+    this.tint = options.tint ?? 0xffffff;
+    this.onGlitchMaterialize = options.onGlitchMaterialize || null;
+
     this.mesh = null;
+    this.material = null;
     this.ready = false;
     this.active = true;
 
@@ -17,17 +109,84 @@ export class NextbotChaser {
     this.z = 0;
     this.vx = 0;
     this.vz = 0;
-    this.height = this.isEcho ? 2.85 : 3.05;
-    this.width = this.height * ASSETS.chaserAspect;
+    this.height = 3.05;
+    this.width = 2.18;
 
     this.path = [];
     this.repathTimer = 0;
-    this.bobPhase = this.isEcho ? 2.2 : 0;
-    this.jitterOffset = { x: 0, y: 0 };
+    this.bobPhase = this.botId === 'freaky' ? 2.1 : 0;
     this.distanceToPlayer = 999;
     this.hasLOS = false;
 
-    this._loadSprite();
+    // Glitch / dither materialize ambush state
+    this.glitchState = 'normal'; // 'normal' | 'materializing'
+    this.glitchProgress = 1.0;
+    this.farTimer = 0;
+    this.glitchCooldown = 8.0;
+    this.shaderTime = 0;
+
+    this.textureCache = {};
+    this._applyBotAppearance(this.botId);
+  }
+
+  _applyBotAppearance(botId) {
+    this.botId = botId;
+    const def = ASSETS.bots[botId] || ASSETS.bots.horror;
+    // Cap landscape freaky image width cleanly so it moves naturally through 4m corridors
+    if (def.aspect > 1.2) {
+      this.width = 3.18;
+      this.height = this.width / def.aspect;
+    } else {
+      this.height = def.height;
+      this.width = this.height * def.aspect;
+    }
+
+    const buildWithTex = (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      if (this.mesh) {
+        this.scene.remove(this.mesh);
+        this.mesh.geometry.dispose();
+        if (this.material) this.material.dispose();
+      }
+      this.material = createDitherMaterial(tex, this.tint, 1.0);
+      this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(this.width, this.height), this.material);
+      this.mesh.visible = this.active;
+      this.mesh.position.set(this.x, this.y + this.height / 2 + 0.08, this.z);
+      this.scene.add(this.mesh);
+      this.ready = true;
+    };
+
+    if (this.textureCache[botId]) {
+      buildWithTex(this.textureCache[botId]);
+      return;
+    }
+
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      './' + encodeURI(def.image),
+      (tex) => {
+        this.textureCache[botId] = tex;
+        if (this.botId === botId) buildWithTex(tex);
+      },
+      undefined,
+      () => {
+        // Fallback white quad if image fails
+        if (!this.mesh) {
+          this.material = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+          this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(this.width, this.height), this.material);
+          this.mesh.visible = this.active;
+          this.scene.add(this.mesh);
+          this.ready = true;
+        }
+      }
+    );
+  }
+
+  setBotType(botId) {
+    if (botId !== this.botId) {
+      this._applyBotAppearance(botId);
+    }
   }
 
   setArena(arena) {
@@ -39,100 +198,114 @@ export class NextbotChaser {
   setActive(active) {
     this.active = active;
     if (this.mesh) this.mesh.visible = active;
+    if (!active) this.distanceToPlayer = 999;
   }
 
-  _loadSprite() {
-    const loader = new THREE.TextureLoader();
-    loader.load(
-      './' + ASSETS.chaserImage,
-      (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
-        const mat = new THREE.MeshBasicMaterial({
-          map: tex,
-          transparent: this.isEcho,
-          opacity: this.isEcho ? 0.72 : 1.0,
-          color: this.isEcho ? 0xffa69e : 0xffffff,
-          side: THREE.DoubleSide,
-        });
-        const geo = new THREE.PlaneGeometry(this.width, this.height);
-        this.mesh = new THREE.Mesh(geo, mat);
-        this.mesh.visible = this.active;
-        this.mesh.position.set(this.x, this.height / 2 + 0.08, this.z);
-        this.scene.add(this.mesh);
-        this.ready = true;
-      },
-      undefined,
-      () => {
-        const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-        this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(this.width, this.height), mat);
-        this.mesh.visible = this.active;
-        this.scene.add(this.mesh);
-        this.ready = true;
-      }
-    );
-  }
-
-  reset(playerX, playerZ) {
-    // Pick farthest spawn points from player (offset allows 2nd chaser to flank from another corner!)
-    const sorted = [...this.arena.chaserSpawns].sort(
-      (a, b) =>
-        Math.hypot(b.x - playerX, b.z - playerZ) - Math.hypot(a.x - playerX, a.z - playerZ)
-    );
-    const best = sorted[this.spawnOffset % sorted.length] || sorted[0];
-    this.x = best.x;
-    this.y = 0;
-    this.z = best.z;
+  reset(playerX, playerY, playerZ, otherExclusions = []) {
+    // True random spawn anywhere on the map (any floor!), far from player & other chaser!
+    const exclusions = [{ x: playerX, z: playerZ }, ...otherExclusions];
+    const sp = this.arena.getRandomSpawn(exclusions, 28);
+    this.x = sp.x;
+    this.y = sp.y;
+    this.z = sp.z;
     this.vx = 0;
     this.vz = 0;
     this.path = [];
     this.repathTimer = 0;
-    this.distanceToPlayer = Math.hypot(best.x - playerX, best.z - playerZ);
+    this.glitchState = 'normal';
+    this.glitchProgress = 1.0;
+    this.farTimer = 0;
+    this.glitchCooldown = 10.0;
+    this.distanceToPlayer = Math.hypot(this.x - playerX, this.y - playerY, this.z - playerZ);
     this.hasLOS = false;
+    if (this.material && this.material.uniforms) {
+      this.material.uniforms.uProgress.value = 1.0;
+    }
     if (this.mesh) {
       this.mesh.visible = this.active;
-      this.mesh.position.set(this.x, this.height / 2 + 0.08, this.z);
+      this.mesh.position.set(this.x, this.y + this.height / 2 + 0.08, this.z);
       this.mesh.scale.set(1, 1, 1);
     }
   }
 
-  placeForTitlePreview(x, z, camX, camZ) {
+  placeForTitlePreview(x, y, z, camX, camY, camZ) {
     this.x = x;
+    this.y = y;
     this.z = z;
-    this.y = 0;
+    this.glitchState = 'normal';
+    this.glitchProgress = 1.0;
+    if (this.material && this.material.uniforms) {
+      this.material.uniforms.uProgress.value = 1.0;
+    }
     if (this.mesh) {
-      this.mesh.position.set(x, this.height / 2 + 0.1, z);
-      this.mesh.lookAt(camX, this.height / 2 + 0.1, camZ);
+      this.mesh.position.set(x, y + this.height / 2 + 0.1, z);
+      this.mesh.lookAt(camX, y + this.height / 2 + 0.1, camZ);
     }
   }
 
-  // Fast A* on the 28x28 grid
-  _computePath(startX, startZ, goalX, goalZ) {
+  // Trigger dramatic Glitch/Dither Materialize right in front of the player!
+  _tryGlitchInFrontOfPlayer(player) {
+    const spot = this.arena.getGlitchSpotAhead(player, 12.5, 19.5);
+    if (!spot) return false;
+    this.x = spot.x;
+    this.y = spot.y;
+    this.z = spot.z;
+    this.vx = 0;
+    this.vz = 0;
+    this.path = [];
+    this.repathTimer = 0.4;
+    this.glitchState = 'materializing';
+    this.glitchProgress = 0.02;
+    this.farTimer = 0;
+    this.glitchCooldown = 16.0;
+    if (this.onGlitchMaterialize) this.onGlitchMaterialize(this);
+    return true;
+  }
+
+  // True 3D multi-floor A* pathfinding using stairPortals!
+  _computePath(startX, startY, startZ, goalX, goalY, goalZ) {
     const N = this.arena.gridSize;
+    const F = this.arena.numFloors;
+    const sf = this.arena.toFloor(startY);
     const sc = Math.max(0, Math.min(N - 1, this.arena.toCol(startX)));
     const sr = Math.max(0, Math.min(N - 1, this.arena.toRow(startZ)));
+    const gf = this.arena.toFloor(goalY);
     const gc = Math.max(0, Math.min(N - 1, this.arena.toCol(goalX)));
     const gr = Math.max(0, Math.min(N - 1, this.arena.toRow(goalZ)));
 
-    if (sc === gc && sr === gr) return [{ x: goalX, z: goalZ }];
+    if (sf === gf && sc === gc && sr === gr) {
+      return [{ x: goalX, y: goalY, z: goalZ }];
+    }
 
-    const key = (c, r) => r * N + c;
-    const gScore = new Float32Array(N * N);
-    const fScore = new Float32Array(N * N);
-    const closed = new Uint8Array(N * N);
-    const cameFrom = new Int32Array(N * N);
+    const total = F * N * N;
+    const key = (f, c, r) => (f * N + r) * N + c;
+    const gScore = new Float32Array(total);
+    const fScore = new Float32Array(total);
+    const closed = new Uint8Array(total);
+    const inOpen = new Uint8Array(total);
+    const cameFrom = new Int32Array(total);
     gScore.fill(1e9);
     fScore.fill(1e9);
     cameFrom.fill(-1);
 
-    const startK = key(sc, sr);
-    const goalK = key(gc, gr);
+    const startK = key(sf, sc, sr);
+    const goalK = key(gf, gc, gr);
     gScore[startK] = 0;
-    fScore[startK] = Math.abs(gc - sc) + Math.abs(gr - sr);
+    fScore[startK] = Math.abs(gc - sc) + Math.abs(gr - sr) + Math.abs(gf - sf) * 6;
 
     const open = [startK];
-    const inOpen = new Uint8Array(N * N);
     inOpen[startK] = 1;
+
+    // Pre-index bidirectional stair portals by node key for O(1) lookup!
+    const portalMap = new Map();
+    for (const sp of this.arena.stairPortals) {
+      const kLow = key(sp.fLow, sp.cLow, sp.rLow);
+      const kHigh = key(sp.fHigh, sp.cHigh, sp.rHigh);
+      if (!portalMap.has(kLow)) portalMap.set(kLow, []);
+      if (!portalMap.has(kHigh)) portalMap.set(kHigh, []);
+      portalMap.get(kLow).push(kHigh);
+      portalMap.get(kHigh).push(kLow);
+    }
 
     const dirs = [
       [1, 0], [-1, 0], [0, 1], [0, -1],
@@ -140,14 +313,13 @@ export class NextbotChaser {
     ];
 
     let iterations = 0;
-    while (open.length > 0 && iterations++ < 480) {
-      // Find lowest fScore
+    const maxIter = F > 1 ? 1100 : 750;
+    while (open.length > 0 && iterations++ < maxIter) {
       let bestIdx = 0;
       let bestF = fScore[open[0]];
       for (let i = 1; i < open.length; i++) {
-        const f = fScore[open[i]];
-        if (f < bestF) {
-          bestF = f;
+        if (fScore[open[i]] < bestF) {
+          bestF = fScore[open[i]];
           bestIdx = i;
         }
       }
@@ -156,9 +328,15 @@ export class NextbotChaser {
         const pts = [];
         let node = cur;
         while (node !== -1 && node !== startK) {
-          const r = Math.floor(node / N);
-          const c = node % N;
-          pts.push({ x: this.arena.toWorldX(c), z: this.arena.toWorldZ(r) });
+          const cf = Math.floor(node / (N * N));
+          const rem = node % (N * N);
+          const cr = Math.floor(rem / N);
+          const cc = rem % N;
+          pts.push({
+            x: this.arena.toWorldX(cc),
+            y: cf * this.arena.floorHeight,
+            z: this.arena.toWorldZ(cr),
+          });
           node = cameFrom[node];
         }
         pts.reverse();
@@ -169,38 +347,65 @@ export class NextbotChaser {
       inOpen[cur] = 0;
       closed[cur] = 1;
 
-      const cr = Math.floor(cur / N);
-      const cc = cur % N;
+      const cf = Math.floor(cur / (N * N));
+      const rem = cur % (N * N);
+      const cr = Math.floor(rem / N);
+      const cc = rem % N;
 
+      // Same-floor neighbors
       for (let d = 0; d < dirs.length; d++) {
         const dc = dirs[d][0];
         const dr = dirs[d][1];
         const nc = cc + dc;
         const nr = cr + dr;
-        if (!this.arena.isWalkableCell(nc, nr)) continue;
-        // Prevent corner clipping on diagonal steps
+        if (!this.arena.isWalkableCell(cf, nc, nr)) continue;
         if (dc !== 0 && dr !== 0) {
-          if (!this.arena.isWalkableCell(cc + dc, cr) || !this.arena.isWalkableCell(cc, cr + dr)) {
+          if (
+            !this.arena.isWalkableCell(cf, cc + dc, cr) ||
+            !this.arena.isWalkableCell(cf, cc, cr + dr)
+          ) {
             continue;
           }
         }
-        const nk = key(nc, nr);
+        const nk = key(cf, nc, nr);
         if (closed[nk]) continue;
-        const stepCost = dc !== 0 && dr !== 0 ? 1.414 : 1.0;
-        const tentative = gScore[cur] + stepCost;
-        if (tentative < gScore[nk]) {
+        const tent = gScore[cur] + (dc !== 0 && dr !== 0 ? 1.414 : 1.0);
+        if (tent < gScore[nk]) {
           cameFrom[nk] = cur;
-          gScore[nk] = tentative;
-          fScore[nk] = tentative + Math.hypot(gc - nc, gr - nr);
+          gScore[nk] = tent;
+          fScore[nk] = tent + Math.hypot(gc - nc, gr - nr) + Math.abs(gf - cf) * 5.0;
           if (!inOpen[nk]) {
             open.push(nk);
             inOpen[nk] = 1;
           }
         }
       }
+
+      // Vertical staircase portals!
+      const portals = portalMap.get(cur);
+      if (portals) {
+        for (let p = 0; p < portals.length; p++) {
+          const nk = portals[p];
+          if (closed[nk]) continue;
+          const tent = gScore[cur] + 2.8;
+          if (tent < gScore[nk]) {
+            cameFrom[nk] = cur;
+            gScore[nk] = tent;
+            const nf = Math.floor(nk / (N * N));
+            const nrem = nk % (N * N);
+            const nr = Math.floor(nrem / N);
+            const nc = nrem % N;
+            fScore[nk] = tent + Math.hypot(gc - nc, gr - nr) + Math.abs(gf - nf) * 5.0;
+            if (!inOpen[nk]) {
+              open.push(nk);
+              inOpen[nk] = 1;
+            }
+          }
+        }
+      }
     }
 
-    return [{ x: goalX, z: goalZ }];
+    return [{ x: goalX, y: goalY, z: goalZ }];
   }
 
   update(dt, player, difficulty, survivalTime, speedMult = 1.0) {
@@ -208,13 +413,29 @@ export class NextbotChaser {
       this.distanceToPlayer = 999;
       return false;
     }
-    const dxToP = player.x - this.x;
-    const dzToP = player.z - this.z;
-    const dist = Math.hypot(dxToP, dzToP);
-    this.distanceToPlayer = dist;
-    this.hasLOS = this.arena.hasLineOfSight(this.x, this.z, player.x, player.z);
 
-    // Gentle speed ramp over survival time so tension steadily builds
+    this.shaderTime += dt;
+    if (this.glitchCooldown > 0) this.glitchCooldown -= dt;
+
+    const dist = Math.hypot(player.x - this.x, (player.y - this.y) * 1.15, player.z - this.z);
+    this.distanceToPlayer = dist;
+    this.hasLOS = this.arena.hasLineOfSight(this.x, this.y, this.z, player.x, player.y, player.z);
+
+    // Check if player got too far away -> trigger eerie glitch/dither materialize ambush ahead!
+    if (this.glitchState === 'normal' && this.glitchCooldown <= 0 && survivalTime > 5.0) {
+      const floorGap = Math.abs(player.y - this.y);
+      const tooFar = dist > 48 || (floorGap > 6.5 && dist > 26);
+      if (tooFar || dist > 36) {
+        this.farTimer += dt * (tooFar ? 2.4 : 1.0);
+      } else {
+        this.farTimer = Math.max(0, this.farTimer - dt * 1.5);
+      }
+      if (this.farTimer >= 4.2) {
+        this._tryGlitchInFrontOfPlayer(player);
+      }
+    }
+
+    // Compute current movement speed (SLOW while materializing out of thin air, then normal speed!)
     let speed =
       Math.min(
         difficulty.maxSpeed,
@@ -222,28 +443,44 @@ export class NextbotChaser {
       ) *
       this.speedScale *
       speedMult;
-    // Slight subtle catch-up only when very far away so the chase never goes completely dead
-    if (dist > 34) {
-      speed *= 1.18;
+
+    if (this.glitchState === 'materializing') {
+      this.glitchProgress = Math.min(1.0, this.glitchProgress + dt / 1.45);
+      // Creep slowly while glitch-forming so player has a tense reaction window!
+      speed *= 0.16 + this.glitchProgress * 0.24;
+      if (this.glitchProgress >= 1.0) {
+        this.glitchState = 'normal';
+        this.glitchProgress = 1.0;
+      }
+    } else if (dist > 34) {
+      speed *= 1.16;
     }
 
-    // Recompute A* path regularly (faster when close)
+    if (this.material && this.material.uniforms) {
+      this.material.uniforms.uProgress.value = this.glitchProgress;
+      this.material.uniforms.uTime.value = this.shaderTime;
+    }
+
+    // Recompute 3D path regularly
     this.repathTimer -= dt;
     if (this.repathTimer <= 0 && !this.hasLOS) {
-      this.path = this._computePath(this.x, this.z, player.x, player.z);
-      this.repathTimer = dist < 16 ? 0.16 : 0.34;
+      this.path = this._computePath(this.x, this.y, this.z, player.x, player.y, player.z);
+      this.repathTimer = dist < 18 ? 0.2 : 0.42;
     }
 
     let targetX = player.x;
+    let targetY = player.y;
     let targetZ = player.z;
     if (!this.hasLOS && this.path.length > 0) {
       while (
         this.path.length > 1 &&
-        Math.hypot(this.path[0].x - this.x, this.path[0].z - this.z) < 1.35
+        Math.hypot(this.path[0].x - this.x, this.path[0].z - this.z) < 1.6 &&
+        Math.abs(this.path[0].y - this.y) < 3.0
       ) {
         this.path.shift();
       }
       targetX = this.path[0].x;
+      targetY = this.path[0].y;
       targetZ = this.path[0].z;
     }
 
@@ -253,8 +490,7 @@ export class NextbotChaser {
     if (tdist > 0.05) {
       const desiredVx = (tx / tdist) * speed;
       const desiredVz = (tz / tdist) * speed;
-      // Snappy Nextbot glide inertia
-      const blend = Math.min(1, dt * 8.5);
+      const blend = Math.min(1, dt * 8.2);
       this.vx += (desiredVx - this.vx) * blend;
       this.vz += (desiredVz - this.vz) * blend;
     }
@@ -262,12 +498,15 @@ export class NextbotChaser {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
 
-    // Gentle wall repulsion so the PNG never clips weirdly inside walls
+    // Gentle wall repulsion on same floor
     const r = 0.56;
+    const footY = this.y + 0.35;
+    const headY = this.y + 2.4;
     const cols = this.arena.colliders;
     for (let i = 0; i < cols.length; i++) {
       const c = cols[i];
-      if (c.kind === 'door' || c.kind === 'platform') continue;
+      if (c.kind === 'door' || c.kind === 'railing') continue;
+      if (headY <= c.minY || footY >= c.maxY) continue;
       const cx = Math.max(c.minX, Math.min(c.maxX, this.x));
       const cz = Math.max(c.minZ, Math.min(c.maxZ, this.z));
       const dx = this.x - cx;
@@ -281,40 +520,51 @@ export class NextbotChaser {
       }
     }
 
-    // Track floor / ramp elevation smoothly
-    const targetY = this.arena.getFloorHeight(this.x, this.z, this.y);
-    this.y += (targetY - this.y) * Math.min(1, dt * 10);
+    // Smooth vertical stair & floor elevation tracking
+    const floorTarget = this.arena.getFloorHeight(this.x, this.z, this.y);
+    const climbingTarget = Math.abs(targetY - this.y) > 2.2 ? targetY : floorTarget;
+    const yBlend = climbingTarget > this.y ? 6.5 : 8.5;
+    this.y += (floorTarget - this.y) * Math.min(1, dt * yBlend);
+    // If traversing a stair portal across floors, smoothly bridge Y if slab gap occurred
+    if (Math.abs(targetY - this.y) > 3.2 && tdist < 6.0) {
+      this.y += (targetY - this.y) * Math.min(1, dt * 3.8);
+    }
 
-    // Update 2D billboard visual (classic upright facing camera!)
+    // Update upright 2D billboard sprite
     if (this.mesh) {
-      this.bobPhase += dt * (4.2 + speed * 0.35);
+      this.bobPhase += dt * (4.0 + speed * 0.32);
       const bob = Math.sin(this.bobPhase) * 0.075;
-      // Restrained micro-shudder only when dangerously close (< 9m)
       const closeness = Math.max(0, 1 - dist / 9.0);
-      const jx = (Math.random() - 0.5) * 0.14 * closeness;
-      const jy = (Math.random() - 0.5) * 0.09 * closeness;
+      const glitchJit = this.glitchState === 'materializing' ? (1 - this.glitchProgress) * 0.25 : 0;
+      const jx = (Math.random() - 0.5) * (0.14 * closeness + glitchJit);
+      const jy = (Math.random() - 0.5) * (0.08 * closeness + glitchJit * 0.5);
 
       this.mesh.position.set(this.x + jx, this.y + this.height / 2 + 0.06 + bob + jy, this.z);
-      // Cylindrical billboard lookAt (stays upright)
       this.mesh.lookAt(player.x, this.y + this.height / 2 + 0.06 + bob + jy, player.z);
     }
 
-    // Catch check (3D vertical check so jumping high over its head / catwalk can narrowly save you!)
+    // Don't insta-kill while barely materialized (< 0.45 progress)
+    if (this.glitchState === 'materializing' && this.glitchProgress < 0.45) {
+      return false;
+    }
+
+    const horizDist = Math.hypot(player.x - this.x, player.z - this.z);
     const verticalGap = Math.abs(player.y - this.y);
-    return dist <= difficulty.catchDist && verticalGap < 2.25;
+    return horizDist <= difficulty.catchDist && verticalGap < 2.2;
   }
 
   snapForJumpscare(camPose) {
     if (!this.mesh) return;
-    const dist = 1.15;
+    this.glitchState = 'normal';
+    this.glitchProgress = 1.0;
+    if (this.material && this.material.uniforms) {
+      this.material.uniforms.uProgress.value = 1.0;
+    }
+    const dist = 1.25;
     const fx = -Math.sin(camPose.yaw);
     const fz = -Math.cos(camPose.yaw);
-    this.mesh.position.set(
-      camPose.x + fx * dist,
-      camPose.y - 0.08,
-      camPose.z + fz * dist
-    );
+    this.mesh.position.set(camPose.x + fx * dist, camPose.y - 0.06, camPose.z + fz * dist);
     this.mesh.lookAt(camPose.x, camPose.y, camPose.z);
-    this.mesh.scale.set(1.22, 1.22, 1.22);
+    this.mesh.scale.set(1.2, 1.2, 1.2);
   }
 }

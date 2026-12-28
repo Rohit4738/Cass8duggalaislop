@@ -375,8 +375,8 @@ export class PlayerPhysics {
     this.z += this.vz * dt;
     this.resolveHorizontalCollisions();
 
-    // Kick open swinging hallway doors!
-    this.arena.tryKickDoor(this.x, this.z, this.vx, this.vz, this.isSliding, (slid, dx, dz) => {
+    // Kick open swinging hallway doors on the player's current floor!
+    this.arena.tryKickDoor(this.x, this.y, this.z, this.vx, this.vz, this.isSliding, (slid, dx, dz) => {
       this.callbacks.onDoorKick?.(slid, dx, dz);
     });
 
@@ -394,7 +394,7 @@ export class PlayerPhysics {
         // Landed from air!
         this.landTimer = PHYSICS.bhopGraceWindow;
         this.landDip = clamp(-this.vy * 0.02, 0.04, 0.2);
-        this.callbacks.onLand?.(-this.vy, this.arena.isConcreteAt(this.x, this.z));
+        this.callbacks.onLand?.(-this.vy, this.arena.isConcreteAt(this.x, this.z, this.y));
       }
       this.y = floorY;
       this.vy = 0;
@@ -424,7 +424,7 @@ export class PlayerPhysics {
       const stride = this.isCrouching ? 2.4 : curSp > 8.2 ? 2.75 : 2.3;
       if (this.stepDist >= stride) {
         this.stepDist = 0;
-        this.callbacks.onFootstep?.(curSp, this.arena.isConcreteAt(this.x, this.z));
+        this.callbacks.onFootstep?.(curSp, this.arena.isConcreteAt(this.x, this.z, this.y));
       }
       this.bobPhase += dt * (curSp * 1.25);
       this.bobOffset = Math.sin(this.bobPhase) * clamp(curSp * 0.0055, 0.01, 0.055);

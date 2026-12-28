@@ -595,4 +595,42 @@ export class GameAudio {
     osc.start(now);
     osc.stop(now + 1.25);
   }
+
+  playGlitchMaterialize() {
+    if (!this.ctx || !this.noiseBuffer || this.sfxVolume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    // Short digital static swell + descending eerie chirp pulses
+    for (let i = 0; i < 4; i++) {
+      const t = now + i * 0.14;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400 - i * 240, t);
+      bp.Q.value = 3.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18 + i * 0.03, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxBus);
+      src.start(t, Math.random() * 0.2, 0.12);
+    }
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(185, now);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.72);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 520;
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.16, now);
+    g2.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
+    osc.connect(lp);
+    lp.connect(g2);
+    g2.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.8);
+  }
 }
