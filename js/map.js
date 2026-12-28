@@ -429,7 +429,7 @@ const GENERATORS = {
   garage: generateGarage,
 };
 
-export function buildArena(scene, textures, mapId = 'hotel') {
+export function buildArena(scene, textures, mapId = 'hotel', options = {}) {
   const gen = GENERATORS[mapId] || GENERATORS.hotel;
   const def = gen();
   const N = def.gridSize;
@@ -463,69 +463,133 @@ export function buildArena(scene, textures, mapId = 'hotel') {
   let secondaryFloorTex = textures.tile;
   let ceilTex = textures.ceiling;
   let doorTex = textures.door;
+  let wallBump = textures.wallpaperBump, wallRough = textures.wallpaperRough;
+  let concBump = textures.concreteBump, concRough = textures.concreteRough;
+  let floorBump = textures.carpetBump, floorRough = textures.carpetRough;
+  let floor2Bump = textures.concreteBump, floor2Rough = textures.concreteRough;
   let railColor = 0x5c574e;
   let panelColor = 0xfff3cb;
+  let beamColor = 0xffefc2;
+  let trimColor = 0x4b3f29;
 
   if (mapId === 'hotel') {
     primaryWallTex = textures.hotelWall;
     secondaryWallTex = textures.hotelWall;
     primaryFloorTex = textures.hotelCarpet;
     secondaryFloorTex = textures.hotelMarble;
+    wallBump = textures.hotelWallBump; wallRough = textures.hotelWallRough;
+    concBump = textures.hotelWallBump; concRough = textures.hotelWallRough;
+    floorBump = textures.hotelCarpetBump; floorRough = textures.hotelCarpetRough;
+    floor2Bump = textures.hotelMarbleBump; floor2Rough = textures.hotelMarbleRough;
     ceilTex = textures.hotelCeiling;
     doorTex = textures.hotelDoor;
-    railColor = 0xb8913d;
+    railColor = 0xc59a3e;
     panelColor = 0xffdca0;
+    beamColor = 0xffd28b;
+    trimColor = 0x3b2214;
   } else if (mapId === 'mall') {
     primaryWallTex = textures.mallWall;
     secondaryWallTex = textures.concrete;
     primaryFloorTex = textures.mallFloor;
     secondaryFloorTex = textures.mallFloor;
+    wallBump = textures.mallWallBump; wallRough = textures.mallWallRough;
+    floorBump = textures.mallFloorBump; floorRough = textures.mallFloorRough;
+    floor2Bump = textures.mallFloorBump; floor2Rough = textures.mallFloorRough;
     ceilTex = textures.ceiling;
     doorTex = textures.door;
-    railColor = 0x8ea7aa;
+    railColor = 0x90a9ac;
     panelColor = 0xf0ffff;
+    beamColor = 0xdffafa;
+    trimColor = 0x46797b;
   } else if (mapId === 'garage') {
     primaryWallTex = textures.concrete;
     secondaryWallTex = textures.concrete;
     primaryFloorTex = textures.garageFloor;
     secondaryFloorTex = textures.garageFloor;
+    wallBump = textures.concreteBump; wallRough = textures.concreteRough;
+    floorBump = textures.garageFloorBump; floorRough = textures.garageFloorRough;
+    floor2Bump = textures.garageFloorBump; floor2Rough = textures.garageFloorRough;
     ceilTex = textures.concrete;
     doorTex = textures.door;
     railColor = 0xc29b38;
     panelColor = 0xffdf99;
+    beamColor = 0xffcb72;
+    trimColor = 0x35322c;
   }
 
-  // Clone materials using fast MeshLambertMaterial (4-6x faster than PBR Standard on mobile & software GL
-  // while preserving crisp lighting, flashlight, fog, and Blood Moon color tinting!)
-  const wallMat = new THREE.MeshLambertMaterial({ map: primaryWallTex });
-  const concMat = new THREE.MeshLambertMaterial({ map: secondaryWallTex });
+  // Material factory: full PBR Standard (bump + roughness + metalness + soft shadows) on Cinematic,
+  // ultra-fast Lambert (baked erosion + AO already in albedo!) on Performance.
+  const isCine = options.quality === 'cinematic';
+  const makeMat = (opts) => {
+    if (isCine) {
+      const cfg = {
+        color: opts.color ?? 0xffffff,
+        roughness: opts.roughness ?? 0.85,
+        metalness: opts.metalness ?? 0.08,
+        emissive: opts.emissive ?? 0x000000,
+        emissiveIntensity: opts.emissiveIntensity ?? 0,
+      };
+      if (opts.map) cfg.map = opts.map;
+      if (opts.bump) {
+        cfg.bumpMap = opts.bump;
+        cfg.bumpScale = opts.bumpScale ?? 0.045;
+      }
+      if (opts.roughMap) cfg.roughnessMap = opts.roughMap;
+      return new THREE.MeshStandardMaterial(cfg);
+    }
+    const cfg = {
+      color: opts.color ?? 0xffffff,
+      emissive: opts.emissive ?? 0x000000,
+      emissiveIntensity: opts.emissiveIntensity ?? 0,
+    };
+    if (opts.map) cfg.map = opts.map;
+    return new THREE.MeshLambertMaterial(cfg);
+  };
+
+  const wallMat = makeMat({ map: primaryWallTex, bump: wallBump, roughMap: wallRough, roughness: 0.9, metalness: 0.05 });
+  const concMat = makeMat({ map: secondaryWallTex, bump: concBump, roughMap: concRough, roughness: 0.86, metalness: 0.08 });
   const floorBaseGeo = new THREE.PlaneGeometry(N * S, N * S);
   const floorBaseTex = primaryFloorTex.clone();
   floorBaseTex.needsUpdate = true;
   floorBaseTex.repeat.set(Math.round(N / 2.2), Math.round(N / 2.2));
-  const floorBaseMat = new THREE.MeshLambertMaterial({ map: floorBaseTex });
+  const floorBaseBump = floorBump.clone(); floorBaseBump.needsUpdate = true; floorBaseBump.repeat.copy(floorBaseTex.repeat);
+  const floorBaseRough = floorRough.clone(); floorBaseRough.needsUpdate = true; floorBaseRough.repeat.copy(floorBaseTex.repeat);
+  const floorBaseMat = makeMat({
+    map: floorBaseTex,
+    bump: floorBaseBump,
+    bumpScale: 0.035,
+    roughMap: floorBaseRough,
+    roughness: mapId === 'mall' ? 0.35 : 0.86,
+    metalness: mapId === 'mall' ? 0.14 : 0.04,
+  });
 
-  const slabPrimaryTex = primaryFloorTex.clone();
-  slabPrimaryTex.needsUpdate = true;
-  slabPrimaryTex.repeat.set(1, 1);
-  const slabSecondaryTex = secondaryFloorTex.clone();
-  slabSecondaryTex.needsUpdate = true;
-  slabSecondaryTex.repeat.set(1, 1);
-
-  const slabPrimaryMat = new THREE.MeshLambertMaterial({ map: slabPrimaryTex });
-  const slabSecondaryMat = new THREE.MeshLambertMaterial({ map: slabSecondaryTex });
-  const ceilMat = new THREE.MeshLambertMaterial({ map: ceilTex });
-  const rampMat = new THREE.MeshLambertMaterial({ map: textures.ramp });
-  const ductMat = new THREE.MeshLambertMaterial({ map: textures.duct });
-  const doorMat = new THREE.MeshLambertMaterial({ map: doorTex });
-  const railMat = new THREE.MeshLambertMaterial({ color: railColor });
-  const panelMat = new THREE.MeshBasicMaterial({ color: panelColor });
+  const slabPrimaryTex = primaryFloorTex.clone(); slabPrimaryTex.needsUpdate = true; slabPrimaryTex.repeat.set(1, 1);
+  const slabSecondaryTex = secondaryFloorTex.clone(); slabSecondaryTex.needsUpdate = true; slabSecondaryTex.repeat.set(1, 1);
+  const slabPrimaryMat = makeMat({ map: slabPrimaryTex, bump: floorBump, roughMap: floorRough, roughness: 0.8 });
+  const slabSecondaryMat = makeMat({
+    map: slabSecondaryTex,
+    bump: floor2Bump,
+    bumpScale: 0.03,
+    roughMap: floor2Rough,
+    roughness: mapId === 'hotel' ? 0.3 : 0.42,
+    metalness: mapId === 'hotel' ? 0.16 : 0.1,
+  });
+  const ceilMat = makeMat({ map: ceilTex, roughness: 0.92, metalness: 0.04 });
+  const stairMat = makeMat({ map: textures.stairTread, bump: textures.concreteBump, bumpScale: 0.04, roughness: 0.72, metalness: 0.14 });
+  const stringerMat = makeMat({ color: trimColor, roughness: 0.65, metalness: mapId === 'hotel' ? 0.25 : 0.18 });
+  const nosingMat = new THREE.MeshBasicMaterial({ color: panelColor });
+  const ductMat = makeMat({ map: textures.duct, roughness: 0.62, metalness: 0.35 });
+  const doorMat = makeMat({ map: doorTex, roughness: 0.64, metalness: 0.16 });
+  const railMat = makeMat({ color: railColor, roughness: 0.38, metalness: 0.65 });
+  const trimMat = makeMat({ color: trimColor, roughness: 0.6, metalness: 0.22 });
+  const panelMat = makeMat({ color: panelColor, emissive: panelColor, emissiveIntensity: isCine ? 1.45 : 0.9 });
   const exitMat = new THREE.MeshBasicMaterial({ map: textures.exitSign });
 
-  // Single 2-triangle ground floor plane (massive speedup vs 1,300+ 6-sided boxes!)
+  // Single 2-triangle ground floor plane
   const groundPlane = new THREE.Mesh(floorBaseGeo, floorBaseMat);
   groundPlane.rotation.x = -Math.PI / 2;
   groundPlane.position.y = 0;
+  groundPlane.receiveShadow = isCine;
   group.add(groundPlane);
 
   // High overarching roof ceiling
@@ -539,13 +603,15 @@ export function buildArena(scene, textures, mapId = 'hotel') {
     Array.from({ length: N }, () => new Uint8Array(N))
   );
 
-  // Pre-build instanced matrices for crisp 60fps mobile rendering even on huge 42x42 / 3-story maps!
   const wallGeo = new THREE.BoxGeometry(S, FH, S);
   const slabGeo = new THREE.BoxGeometry(S, 0.24, S);
   const tileGeo = new THREE.PlaneGeometry(S, S);
   const railGeo = new THREE.BoxGeometry(S, MAP.railingHeight, 0.34);
   const railGeoV = new THREE.BoxGeometry(0.34, MAP.railingHeight, S);
   const ductGeo = new THREE.BoxGeometry(S, FH - MAP.ductClearance, S);
+  const pilasterGeo = new THREE.BoxGeometry(0.42, FH, 0.42);
+  const plinthGeo = new THREE.BoxGeometry(S + 0.18, 0.32, S + 0.18);
+  const sconceGeo = new THREE.BoxGeometry(0.24, 0.48, 0.18);
   const doorWidth = S - 0.16;
   const doorHeight = 2.65;
   const doorGeo = new THREE.BoxGeometry(doorWidth, doorHeight, 0.2);
@@ -563,6 +629,9 @@ export function buildArena(scene, textures, mapId = 'hotel') {
   const ductMats = [];
   const railHMats = [];
   const railVMats = [];
+  const pilasterMats = [];
+  const plinthMats = [];
+  const sconceMats = [];
   const lightMats = [];
   const dummy = new THREE.Object3D();
 
@@ -576,14 +645,11 @@ export function buildArena(scene, textures, mapId = 'hotel') {
         const x = toWorldX(c);
         const z = toWorldZ(r);
 
-        // Open void: no floor slab, impassable in horizontal A*
         if (ch === ' ') {
           navGrids[fi][r][c] = 1;
           continue;
         }
 
-        // Floor slabs: ground floor uses 1 merged plane + thin secondary accent tiles;
-        // upper floors use solid thick BoxGeometry slabs visible from both above and below!
         if (fi === 0) {
           if (ch === ',' && secondaryFloorTex !== primaryFloorTex) {
             dummy.position.set(x, 0.015, z);
@@ -613,6 +679,7 @@ export function buildArena(scene, textures, mapId = 'hotel') {
           navGrids[fi][r][c] = 1;
           dummy.position.set(x, yBase + FH / 2, z);
           dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           wallMats.push(dummy.matrix.clone());
           colliders.push({
@@ -621,12 +688,34 @@ export function buildArena(scene, textures, mapId = 'hotel') {
             minZ: z - S / 2, maxZ: z + S / 2,
             kind: 'wall',
           });
+          // Shape grammar: emissive wall sconces on Hotel corridor rhythms
+          if (mapId === 'hotel' && (r + c) % 5 === 0 && c > 0 && c < N - 1 && r > 0 && r < N - 1) {
+            if (grid[r + 1]?.[c] === ',' || grid[r + 1]?.[c] === '.') {
+              dummy.position.set(x, yBase + 2.35, z + S / 2 + 0.09);
+              dummy.updateMatrix();
+              sconceMats.push(dummy.matrix.clone());
+            } else if (grid[r - 1]?.[c] === ',' || grid[r - 1]?.[c] === '.') {
+              dummy.position.set(x, yBase + 2.35, z - S / 2 - 0.09);
+              dummy.updateMatrix();
+              sconceMats.push(dummy.matrix.clone());
+            }
+          }
         } else if (ch === 'C') {
           navGrids[fi][r][c] = 1;
           dummy.position.set(x, yBase + FH / 2, z);
           dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           concMats.push(dummy.matrix.clone());
+          // Shape grammar: architectural column plinth base & corner pilasters!
+          dummy.position.set(x, yBase + 0.16, z);
+          dummy.updateMatrix();
+          plinthMats.push(dummy.matrix.clone());
+          if (isCine) {
+            dummy.position.set(x, yBase + FH - 0.16, z);
+            dummy.updateMatrix();
+            plinthMats.push(dummy.matrix.clone());
+          }
           colliders.push({
             minX: x - S / 2, maxX: x + S / 2,
             minY: yBase, maxY: yBase + FH,
@@ -634,7 +723,6 @@ export function buildArena(scene, textures, mapId = 'hotel') {
             kind: 'wall',
           });
         } else if (ch === 'R') {
-          // Low balcony railing: instanced for low draw calls!
           navGrids[fi][r][c] = 1;
           const northVoid = r > 0 && grid[r - 1][c] === ' ';
           const southVoid = r < N - 1 && grid[r + 1][c] === ' ';
@@ -644,6 +732,7 @@ export function buildArena(scene, textures, mapId = 'hotel') {
             !((c > 0 && grid[r][c - 1] === ' ') || (c < N - 1 && grid[r][c + 1] === ' '));
           dummy.position.set(x, yBase + MAP.railingHeight / 2, z);
           dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           if (horizRail) railHMats.push(dummy.matrix.clone());
           else railVMats.push(dummy.matrix.clone());
@@ -661,6 +750,7 @@ export function buildArena(scene, textures, mapId = 'hotel') {
           const ductH = FH - MAP.ductClearance;
           dummy.position.set(x, yBase + MAP.ductClearance + ductH / 2, z);
           dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           ductMats.push(dummy.matrix.clone());
           colliders.push({
@@ -687,6 +777,15 @@ export function buildArena(scene, textures, mapId = 'hotel') {
           transom.position.set(x, yBase + doorHeight + (FH - doorHeight) / 2, z);
           if (isVert) transom.rotation.y = Math.PI / 2;
           group.add(transom);
+
+          // Doorframe pilasters
+          dummy.position.set(isVert ? x : x - doorWidth / 2, yBase + FH / 2, isVert ? z - doorWidth / 2 : z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.updateMatrix();
+          pilasterMats.push(dummy.matrix.clone());
+          dummy.position.set(isVert ? x : x + doorWidth / 2, yBase + FH / 2, isVert ? z + doorWidth / 2 : z);
+          dummy.updateMatrix();
+          pilasterMats.push(dummy.matrix.clone());
 
           const baseRot = isVert ? Math.PI / 2 : 0;
           const doorObj = {
@@ -715,11 +814,11 @@ export function buildArena(scene, textures, mapId = 'hotel') {
           group.add(sign);
           walkableCells.push({ floor: fi, c, r, x, y: yBase, z });
         } else {
-          // Open walkable floor cell!
           walkableCells.push({ floor: fi, c, r, x, y: yBase, z });
           if (r % 5 === 2 && c % 5 === 2 && (fi === numFloors - 1 || def.floors[fi + 1][r][c] !== ' ')) {
             dummy.position.set(x, yBase + FH - 0.28, z);
             dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
             lightMats.push(dummy.matrix.clone());
           }
@@ -728,26 +827,35 @@ export function buildArena(scene, textures, mapId = 'hotel') {
     }
   }
 
-  // Helper to commit InstancedMeshes cleanly
-  const addInstanced = (geo, mat, mats) => {
-    if (!mats.length) return;
+  const addInstanced = (geo, mat, mats, castShadow = false, receiveShadow = false) => {
+    if (!mats.length) return null;
     const inst = new THREE.InstancedMesh(geo, mat, mats.length);
     for (let i = 0; i < mats.length; i++) inst.setMatrixAt(i, mats[i]);
     inst.instanceMatrix.needsUpdate = true;
+    inst.castShadow = isCine && castShadow;
+    inst.receiveShadow = isCine && receiveShadow;
     group.add(inst);
+    return inst;
   };
 
-  addInstanced(wallGeo, wallMat, wallMats);
-  addInstanced(wallGeo, concMat, concMats);
-  addInstanced(tileGeo, slabSecondaryMat, groundTileMats);
-  addInstanced(slabGeo, slabPrimaryMat, slab1Mats);
-  addInstanced(slabGeo, slabSecondaryMat, slab2Mats);
-  addInstanced(ductGeo, ductMat, ductMats);
-  addInstanced(railGeo, railMat, railHMats);
-  addInstanced(railGeoV, railMat, railVMats);
-  addInstanced(lightGeo, panelMat, lightMats);
+  addInstanced(wallGeo, wallMat, wallMats, true, true);
+  addInstanced(wallGeo, concMat, concMats, true, true);
+  addInstanced(tileGeo, slabSecondaryMat, groundTileMats, false, true);
+  addInstanced(slabGeo, slabPrimaryMat, slab1Mats, true, true);
+  addInstanced(slabGeo, slabSecondaryMat, slab2Mats, true, true);
+  addInstanced(ductGeo, ductMat, ductMats, true, true);
+  addInstanced(railGeo, railMat, railHMats, true, false);
+  addInstanced(railGeoV, railMat, railVMats, true, false);
+  addInstanced(pilasterGeo, trimMat, pilasterMats, false, false);
+  addInstanced(plinthGeo, trimMat, plinthMats, false, true);
+  addInstanced(sconceGeo, panelMat, sconceMats, false, false);
+  addInstanced(lightGeo, panelMat, lightMats, false, false);
 
-  // Build Grand Staircases / Ramps & 3D pathfinding portals!
+  // ========== REAL 3D STEPPED STAIRCASES (Instanced Treads + Risers + Stringers + Handrails + Emissive Nosing!) ==========
+  const treadMats = [];
+  const nosingMats = [];
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+
   def.stairs.forEach((st) => {
     const cx = toWorldX((st.c0 + st.c1) / 2);
     const width = (st.c1 - st.c0 + 1) * S;
@@ -757,16 +865,48 @@ export function buildArena(scene, textures, mapId = 'hotel') {
     const zHigh = toWorldZ(st.rHigh) + (st.rHigh > st.rLow ? S / 2 : -S / 2);
     const length = Math.abs(zHigh - zLow);
     const height = yHigh - yLow;
+    const dir = zHigh > zLow ? 1 : -1;
+    const numSteps = st.isKickRamp ? 8 : 16;
+    const stepH = height / numSteps;
+    const stepD = length / numSteps;
+
+    // Build individual solid 3D stepped treads & risers + glowing edge nosing
+    for (let i = 0; i < numSteps; i++) {
+      const sz = zLow + dir * (i + 0.5) * stepD;
+      const topY = yLow + (i + 1) * stepH;
+      const stepBlockH = stepH + 0.14;
+      dummy.position.set(cx, topY - stepBlockH / 2, sz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(width - 0.18, stepBlockH, stepD + 0.02);
+      dummy.updateMatrix();
+      treadMats.push(dummy.matrix.clone());
+
+      // Glowing emissive step-edge nosing strip on every other tread for clear architectural readability
+      if (i % 2 === 0 || i === 0 || i === numSteps - 1) {
+        dummy.position.set(cx, topY + 0.015, sz - dir * (stepD * 0.44));
+        dummy.scale.set(width - 0.24, 0.04, 0.07);
+        dummy.updateMatrix();
+        nosingMats.push(dummy.matrix.clone());
+      }
+    }
+
+    // Solid side stringers & angled handrails framing the staircase cleanly
     const slopeLen = Math.hypot(length, height);
     const pitch = Math.atan2(height, length);
-    const dir = zHigh > zLow ? 1 : -1;
+    for (const side of [-1, 1]) {
+      const sx = cx + side * (width / 2 - 0.12);
+      const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, slopeLen + 0.2), stringerMat);
+      stringer.position.set(sx, (yLow + yHigh) / 2, (zLow + zHigh) / 2);
+      stringer.rotation.x = dir > 0 ? -pitch : pitch;
+      group.add(stringer);
 
-    const geo = new THREE.BoxGeometry(width, 0.24, slopeLen);
-    const mesh = new THREE.Mesh(geo, rampMat);
-    mesh.position.set(cx, (yLow + yHigh) / 2 - 0.1, (zLow + zHigh) / 2);
-    mesh.rotation.x = dir > 0 ? -pitch : pitch;
-    group.add(mesh);
+      const handrail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, slopeLen + 0.3), railMat);
+      handrail.position.set(sx, (yLow + yHigh) / 2 + 0.96, (zLow + zHigh) / 2);
+      handrail.rotation.x = dir > 0 ? -pitch : pitch;
+      group.add(handrail);
+    }
 
+    // Smooth hidden physics ramp plane aligned under the treads so walking/bhop/slide/trimp is 100% snag-free!
     ramps.push({
       minX: cx - width / 2,
       maxX: cx + width / 2,
@@ -784,24 +924,41 @@ export function buildArena(scene, textures, mapId = 'hotel') {
       const cMid = Math.round((st.c0 + st.c1) / 2);
       const rLowApproach = st.rHigh > st.rLow ? st.rLow - 1 : st.rLow + 1;
       const rHighLanding = st.rHigh > st.rLow ? st.rHigh + 1 : st.rHigh - 1;
+      // Rich stairPortal metadata lets Nextbot AI generate 5 centerline climb waypoints so it NEVER gets stuck at bottom!
       stairPortals.push({
-        fLow: st.fLow, cLow: cMid, rLow: Math.max(0, Math.min(N - 1, rLowApproach)),
-        fHigh: st.fHigh, cHigh: cMid, rHigh: Math.max(0, Math.min(N - 1, rHighLanding)),
+        fLow: st.fLow,
+        cLow: cMid,
+        rLow: Math.max(0, Math.min(N - 1, rLowApproach)),
+        fHigh: st.fHigh,
+        cHigh: cMid,
+        rHigh: Math.max(0, Math.min(N - 1, rHighLanding)),
+        cx,
+        zLow,
+        zHigh,
+        yLow,
+        yHigh,
+        dir,
       });
-      // Make stair shaft cells walkable on lower floor so AI walks smoothly onto the ramp!
-      const rMin = Math.min(st.rLow, st.rHigh);
-      const rMax = Math.max(st.rLow, st.rHigh);
+      // Ensure lower-floor approach & shaft cells are completely open in AI navGrid
+      const rMin = Math.max(0, Math.min(st.rLow, st.rHigh) - 1);
+      const rMax = Math.min(N - 1, Math.max(st.rLow, st.rHigh) + 1);
       for (let r = rMin; r <= rMax; r++) {
         for (let c = st.c0; c <= st.c1; c++) {
-          navGrids[st.fLow][r][c] = 0;
+          if (def.floors[st.fLow][r][c] !== '#' && def.floors[st.fLow][r][c] !== 'C') {
+            navGrids[st.fLow][r][c] = 0;
+          }
         }
       }
     }
   });
 
-  // Hotel iconic glowing brass elevator bay on Floor 0 north wall
+  addInstanced(unitBox, stairMat, treadMats, true, true);
+  addInstanced(unitBox, nosingMat, nosingMats, false, false);
+
+  // Hotel iconic glowing brass elevator bay + hanging grand atrium chandelier!
+  let chandelier = null;
   if (mapId === 'hotel') {
-    const elevMat = new THREE.MeshLambertMaterial({ color: 0x3b2c20 });
+    const elevMat = makeMat({ color: 0x3b2c20, roughness: 0.35, metalness: 0.72 });
     const elevDoor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.9, 0.2), elevMat);
     elevDoor.position.set(toWorldX(17.5), 1.45, toWorldZ(10.65));
     group.add(elevDoor);
@@ -809,10 +966,125 @@ export function buildArena(scene, textures, mapId = 'hotel') {
     const dial = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.34), dialMat);
     dial.position.set(toWorldX(17.5), 3.25, toWorldZ(10.76));
     group.add(dial);
+
+    // Grand tiered chandelier hanging inside soaring central atrium
+    const chandGroup = new THREE.Group();
+    chandGroup.position.set(toWorldX(17.5), 11.4, toWorldZ(17.5));
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 4.8, 8), railMat);
+    rod.position.y = 2.4;
+    chandGroup.add(rod);
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.14, 8, 24), railMat);
+    ring1.rotation.x = Math.PI / 2;
+    chandGroup.add(ring1);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.11, 8, 20), panelMat);
+    ring2.rotation.x = Math.PI / 2;
+    ring2.position.y = -0.7;
+    chandGroup.add(ring2);
+    group.add(chandGroup);
+    chandelier = chandGroup;
   }
 
-  // Lighting rig
+  // ========== VOLUMETRIC GOD-RAY LIGHT SHAFTS (Fast Additive GLSL Shader!) ==========
+  let beamUniforms = null;
+  if (isCine) {
+    beamUniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color(beamColor) } };
+    const beamMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: beamUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormal = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          float fresnel = pow(abs(dot(vNormal, vViewDir)), 1.6);
+          float vertical = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
+          float dust = 0.85 + 0.15 * sin(vUv.y * 18.0 - uTime * 0.9 + vUv.x * 12.0);
+          float alpha = fresnel * vertical * dust * 0.13;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
+
+    const beamSpots =
+      mapId === 'hotel'
+        ? [[17.5, 17.5, 6.2, 13.5], [17.5, 12.5, 3.4, 8.0], [17.5, 22.5, 3.4, 8.0]]
+        : mapId === 'mall'
+          ? [[18.5, 18.5, 6.8, 9.0], [18.5, 8, 4.2, 8.5], [18.5, 29, 4.2, 8.5]]
+          : mapId === 'garage'
+            ? [[10, 18, 4.2, 8.2], [28, 18, 4.2, 8.2]]
+            : [[30, 10, 4.0, 4.3], [10, 30, 3.2, 4.3]];
+    for (const [col, row, rad, h] of beamSpots) {
+      const cone = new THREE.Mesh(
+        new THREE.CylinderGeometry(rad * 0.45, rad, h, 14, 1, true),
+        beamMat
+      );
+      cone.position.set(toWorldX(col), h / 2, toWorldZ(row));
+      group.add(cone);
+    }
+  }
+
+  // ========== VOLUMETRIC DRIFTING SMOKE / DUST HAZE ==========
+  const smokeSprites = [];
+  if (isCine) {
+    const smokeMat = new THREE.SpriteMaterial({
+      map: textures.smoke,
+      color: beamColor,
+      transparent: true,
+      opacity: mapId === 'garage' ? 0.28 : 0.2,
+      depthWrite: false,
+    });
+    const smokeCount = mapId === 'hotel' ? 14 : 10;
+    for (let i = 0; i < smokeCount; i++) {
+      const sp = new THREE.Sprite(smokeMat);
+      const sx = toWorldX(4 + ((i * 7) % (N - 8)));
+      const sz = toWorldZ(4 + ((i * 11) % (N - 8)));
+      const sy = mapId === 'hotel' && i % 2 === 0 ? 1.8 + (i % 3) * 3.4 : 1.5;
+      const sc = 9 + (i % 4) * 3.5;
+      sp.position.set(sx, sy, sz);
+      sp.scale.set(sc, sc * 0.62, 1);
+      group.add(sp);
+      smokeSprites.push({ sprite: sp, baseX: sx, baseZ: sz, phase: i * 1.15, speed: 0.14 + (i % 3) * 0.05 });
+    }
+  }
+
+  // Lighting rig + Soft Shadow Directional Key Light (Cinematic only!)
   const allLights = [];
+  let keyDirLight = null;
+  if (isCine) {
+    keyDirLight = new THREE.DirectionalLight(panelColor, 0.72);
+    keyDirLight.position.set(14, ceilH + 6, 12);
+    keyDirLight.castShadow = true;
+    keyDirLight.shadow.mapSize.set(1024, 1024);
+    keyDirLight.shadow.camera.near = 2;
+    keyDirLight.shadow.camera.far = 90;
+    const d = 42;
+    keyDirLight.shadow.camera.left = -d;
+    keyDirLight.shadow.camera.right = d;
+    keyDirLight.shadow.camera.top = d;
+    keyDirLight.shadow.camera.bottom = -d;
+    keyDirLight.shadow.bias = -0.0008;
+    keyDirLight.shadow.normalBias = 0.04;
+    keyDirLight.shadow.radius = 2.5;
+    group.add(keyDirLight);
+  }
+
   def.lights.forEach((s, i) => {
     const pt = new THREE.PointLight(s.color, s.intensity, s.dist, 1.45);
     pt.position.set(toWorldX(s.col), s.y, toWorldZ(s.row));
@@ -831,13 +1103,13 @@ export function buildArena(scene, textures, mapId = 'hotel') {
   function getFloorHeight(x, z, footY) {
     let best = -999;
 
-    // 1. Check all staircases/ramps
+    // 1. Check all staircases (generous vertical tolerance at bottom tread so bots/players NEVER snag!)
     for (let i = 0; i < ramps.length; i++) {
       const rp = ramps[i];
-      if (x >= rp.minX && x <= rp.maxX && z >= rp.minZ && z <= rp.maxZ) {
+      if (x >= rp.minX - 0.15 && x <= rp.maxX + 0.15 && z >= rp.minZ - 0.35 && z <= rp.maxZ + 0.35) {
         const t = (z - rp.zLow) / (rp.zHigh - rp.zLow);
         const h = rp.yLow + Math.max(0, Math.min(1, t)) * (rp.yHigh - rp.yLow);
-        if (h <= footY + 0.95 && h > best) best = h;
+        if (h <= footY + 1.35 && h > best) best = h;
       }
     }
 
@@ -997,6 +1269,23 @@ export function buildArena(scene, textures, mapId = 'hotel') {
       const f = flickeringLights[i];
       const wave = Math.sin(time * f.speed + f.phase) * Math.sin(time * (f.speed * 2.7 + 1.1));
       if (wave > 0.84) f.light.intensity *= 0.42;
+    }
+    if (keyDirLight) {
+      keyDirLight.color.setHex(bloodMoon ? 0xd9382e : panelColor);
+      keyDirLight.intensity = bloodMoon ? 0.52 : 0.72;
+    }
+    if (beamUniforms) {
+      beamUniforms.uTime.value = time;
+      beamUniforms.uColor.value.setHex(bloodMoon ? 0xe03a32 : beamColor);
+    }
+    for (let i = 0; i < smokeSprites.length; i++) {
+      const sm = smokeSprites[i];
+      sm.sprite.position.x = sm.baseX + Math.sin(time * sm.speed + sm.phase) * 2.2;
+      sm.sprite.position.z = sm.baseZ + Math.cos(time * sm.speed * 0.8 + sm.phase) * 1.8;
+    }
+    if (chandelier) {
+      chandelier.rotation.z = Math.sin(time * 0.42) * 0.014;
+      chandelier.rotation.x = Math.cos(time * 0.31) * 0.01;
     }
   }
 

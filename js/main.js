@@ -45,6 +45,10 @@ class GameApp {
     if (!['horror', 'freaky', 'both'].includes(this.settings.botMode)) {
       this.settings.botMode = 'horror';
     }
+    if (!['auto', 'cinematic', 'performance'].includes(this.settings.graphics)) {
+      this.settings.graphics = 'auto';
+    }
+    this.effectiveQuality = this._resolveQuality();
     this.bestByMap = loadJSON(BEST_KEY, {});
 
     this.survivalTime = 0;
@@ -62,6 +66,7 @@ class GameApp {
     this.heartbeatTimer = 0;
     this.eventBannerTimer = 0;
     this.glitchFlashTimer = 0;
+    this.currentMotionBlur = 0;
 
     this.lastFrameTime = performance.now();
     this.accumulator = 0;
@@ -79,6 +84,13 @@ class GameApp {
       window.visualViewport.addEventListener('resize', () => this._handleResize());
     }
     requestAnimationFrame((t) => this._loop(t));
+  }
+
+  _resolveQuality() {
+    if (this.settings.graphics === 'cinematic' || this.settings.graphics === 'performance') {
+      return this.settings.graphics;
+    }
+    return window.matchMedia('(pointer: coarse)').matches ? 'performance' : 'cinematic';
   }
 
   _getMapBest(mapId = this.settings.mapId) {
@@ -107,6 +119,8 @@ class GameApp {
     this.hudLightDot = document.getElementById('hud-light-dot');
     this.threatArrow = document.getElementById('threat-arrow');
     this.speedLines = document.getElementById('speed-lines');
+    this.motionBlur = document.getElementById('motion-blur');
+    this.filmGrain = document.getElementById('film-grain');
     this.proxVignette = document.getElementById('prox-vignette');
     this.bloodVignette = document.getElementById('blood-vignette');
     this.staticOverlay = document.getElementById('static-overlay');
@@ -154,6 +168,8 @@ class GameApp {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
+    this.renderer.shadowMap.enabled = this.effectiveQuality === 'cinematic';
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1b1210);
@@ -188,7 +204,7 @@ class GameApp {
 
     const preset = getMapPreset(this.settings.mapId);
     this._applyMapAtmosphere(preset, false);
-    this.arena = buildArena(this.scene, this.textures, preset.id);
+    this.arena = buildArena(this.scene, this.textures, preset.id, { quality: this.effectiveQuality });
 
     this.player = new PlayerPhysics(this.arena, {
       onFootstep: (sp, isConc) => this.audio.playFootstep(sp, isConc),
@@ -222,11 +238,13 @@ class GameApp {
       botId: this.settings.botMode === 'freaky' ? 'freaky' : 'horror',
       speedScale: 1.0,
       onGlitchMaterialize: onGlitch,
+      aoTexture: this.textures.aoShadow,
     });
     this.secondaryChaser = new NextbotChaser(this.scene, this.arena, {
       botId: 'freaky',
       speedScale: 0.94,
       onGlitchMaterialize: onGlitch,
+      aoTexture: this.textures.aoShadow,
     });
     this._syncBotMode(false);
     this._setupTitlePose();
@@ -263,6 +281,7 @@ class GameApp {
       this.hemiLight.color.setHex(0xff7766);
       this.hemiLight.groundColor.setHex(0x280808);
       this.hemiLight.intensity = preset.hemiIntensity * 0.72;
+      this.canvas.style.filter = 'contrast(1.16) saturate(1.18) hue-rotate(-14deg)';
     } else {
       this.scene.background.setHex(preset.bgColor);
       this.scene.fog.color.setHex(preset.fogColor);
@@ -271,7 +290,33 @@ class GameApp {
       this.hemiLight.groundColor.setHex(preset.hemiGround);
       this.hemiLight.intensity = preset.hemiIntensity;
       this.renderer.toneMappingExposure = preset.exposure;
+      this.canvas.style.filter = preset.grade || '';
     }
+  }
+
+  setGraphics(mode) {
+    if (!['auto', 'cinematic', 'performance'].includes(mode)) return;
+    if (mode === this.settings.graphics) return;
+    this.settings.graphics = mode;
+    saveJSON(STORAGE_KEY, this.settings);
+    const nextQuality = this._resolveQuality();
+    if (nextQuality !== this.effectiveQuality) {
+      this.effectiveQuality = nextQuality;
+      this.renderer.shadowMap.enabled = this.effectiveQuality === 'cinematic';
+      this.renderer.shadowMap.needsUpdate = true;
+
+      const preset = getMapPreset(this.settings.mapId);
+      if (this.arena) this.arena.dispose();
+      this.arena = buildArena(this.scene, this.textures, preset.id, { quality: this.effectiveQuality });
+      this._applyMapAtmosphere(preset, this.bloodMoonActive);
+      this.player.arena = this.arena;
+      this.chaser.setArena(this.arena);
+      this.secondaryChaser.setArena(this.arena);
+      if (this.state === 'title') {
+        this._setupTitlePose();
+      }
+    }
+    this._applySettingsToUI();
   }
 
   switchMap(mapId) {
@@ -282,7 +327,7 @@ class GameApp {
 
     const preset = getMapPreset(mapId);
     if (this.arena) this.arena.dispose();
-    this.arena = buildArena(this.scene, this.textures, mapId);
+    this.arena = buildArena(this.scene, this.textures, mapId, { quality: this.effectiveQuality });
     this._applyMapAtmosphere(preset, false);
     this.player.arena = this.arena;
     this.player.reset();
@@ -416,6 +461,13 @@ class GameApp {
       });
     });
 
+    // Graphics quality selector (Auto | Cinematic | Performance)
+    document.querySelectorAll('[data-graphics]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setGraphics(btn.dataset.graphics);
+      });
+    });
+
     const bindRange = (id, key, fmtId, fmtFn) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -457,6 +509,7 @@ class GameApp {
     this.controls.mouseSensitivity = this.settings.mouseSensitivity;
     this.controls.touchSensitivity = this.settings.touchSensitivity;
     this.audio.setSettings(this.settings);
+    document.body.classList.toggle('gfx-cinematic', this.effectiveQuality === 'cinematic');
 
     document.querySelectorAll('[data-difficulty]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.difficulty === this.settings.difficulty);
@@ -466,6 +519,9 @@ class GameApp {
     });
     document.querySelectorAll('[data-bot]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.bot === this.settings.botMode);
+    });
+    document.querySelectorAll('[data-graphics]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.graphics === this.settings.graphics);
     });
 
     const setVal = (id, v) => {
@@ -583,6 +639,8 @@ class GameApp {
     this.staticOverlay.style.opacity = '0';
     this.flashOverlay.style.opacity = '0';
     this.speedLines.style.opacity = '0';
+    this.currentMotionBlur = 0;
+    if (this.motionBlur) this.motionBlur.style.opacity = '0';
     this.hudBhop.textContent = '';
     this.hudToast.textContent = '';
     this.hudEvent.classList.remove('is-shown');
@@ -616,6 +674,8 @@ class GameApp {
     this.bloodVignette.style.opacity = '0';
     this.staticOverlay.style.opacity = '0';
     this.speedLines.style.opacity = '0';
+    this.currentMotionBlur = 0;
+    if (this.motionBlur) this.motionBlur.style.opacity = '0';
     this.threatArrow.style.opacity = '0';
     this._setupTitlePose();
     this._applySettingsToUI();
@@ -743,6 +803,8 @@ class GameApp {
     this.proxVignette.style.opacity = '0.92';
     this.threatArrow.style.opacity = '0';
     this.speedLines.style.opacity = '0';
+    this.currentMotionBlur = 0;
+    if (this.motionBlur) this.motionBlur.style.opacity = '0';
 
     const peakSp = Math.round(this.player.topSpeed * 36);
     const prev = this._getMapBest(this.settings.mapId);
@@ -1055,9 +1117,17 @@ class GameApp {
       this.heartbeatTimer = 0.25;
     }
 
-    // Speed lines FX when bunny-hopping / sliding / trimping fast (> 10.5 m/s ≈ 380 u/s)
+    // Speed lines & subtle velocity/turn-driven motion blur FX
     const speedNorm = Math.max(0, Math.min(1, (horizSpeed - 10.5) / 7.5));
     this.speedLines.style.opacity = String((speedNorm * 0.55).toFixed(2));
+    if (this.motionBlur) {
+      const turnRate = Math.abs(input.lookDeltaX) / Math.max(0.008, dt);
+      const speedBlur = Math.max(0, Math.min(1, (horizSpeed - 10.0) / 10.0));
+      const turnBlur = Math.max(0, Math.min(1, (turnRate - 1.4) / 4.5));
+      const targetBlur = Math.min(0.42, speedBlur * 0.26 + turnBlur * 0.22);
+      this.currentMotionBlur += (targetBlur - this.currentMotionBlur) * Math.min(1, dt * 11);
+      this.motionBlur.style.opacity = String(this.currentMotionBlur.toFixed(3));
+    }
 
     // Brief analog static spike when Nextbot glitches/dithers in front of player!
     if (this.glitchFlashTimer > 0) this.glitchFlashTimer -= dt;

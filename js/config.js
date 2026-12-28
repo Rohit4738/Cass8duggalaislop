@@ -51,7 +51,8 @@ export const MAPS = [
     hemiSky: 0xffd7a8,
     hemiGround: 0x3b1d1c,
     hemiIntensity: 0.94,
-    exposure: 1.15,
+    exposure: 1.16,
+    grade: 'contrast(1.06) saturate(1.08) sepia(0.08)',
   },
   {
     id: 'backrooms',
@@ -62,8 +63,9 @@ export const MAPS = [
     fogDensity: 0.029,
     hemiSky: 0xf3e4b2,
     hemiGround: 0x3b3421,
-    hemiIntensity: 0.88,
-    exposure: 1.08,
+    hemiIntensity: 0.9,
+    exposure: 1.1,
+    grade: 'contrast(1.08) saturate(0.9) sepia(0.14)',
   },
   {
     id: 'mall',
@@ -76,6 +78,7 @@ export const MAPS = [
     hemiGround: 0x313c3e,
     hemiIntensity: 0.98,
     exposure: 1.12,
+    grade: 'contrast(1.05) saturate(0.88) hue-rotate(-6deg)',
   },
   {
     id: 'garage',
@@ -86,8 +89,9 @@ export const MAPS = [
     fogDensity: 0.026,
     hemiSky: 0xf0d6a3,
     hemiGround: 0x262522,
-    hemiIntensity: 0.86,
-    exposure: 1.12,
+    hemiIntensity: 0.88,
+    exposure: 1.14,
+    grade: 'contrast(1.1) saturate(0.86) sepia(0.06)',
   },
 ];
 
@@ -167,6 +171,7 @@ export const DEFAULT_SETTINGS = {
   mapId: 'hotel',
   botMode: 'horror', // 'horror' | 'freaky' | 'both'
   difficulty: 'classic',
+  graphics: 'auto', // 'auto' | 'cinematic' | 'performance'
   mouseSensitivity: 1.0,
   touchSensitivity: 1.0,
   autoBhop: true,

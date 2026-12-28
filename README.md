@@ -16,22 +16,29 @@ A web-based 3D Nextbot chase game inspired by Garry's Mod / Nico's Nextbots, bui
 - **Random Full-Map Spawns + Glitch Materialize Ambush**:
   - Chasers spawn randomly on any valid floor cell far from the player each run.
   - If you get too far away (or split across distant floors), the Nextbot **dithers/glitches out of thin air right in front of you** using a custom GLSL 4×4 Bayer ordered-dither + CRT slice shader (`0% → 100%` over `1.45s` while moving slowly so you can flick `180°` or bhop past), then snaps back to normal chase speed!
-- **True 3D Multi-Floor A* Pathfinding**: Chasers navigate across stair portals between floors (`F1`/`F2`/`F3`) relentlessly.
+- **Real 3D Stepped Staircases + Anti-Stuck AI Climbing**:
+  - Replaced all sloped ramp wedges with **instanced 3D stepped staircases** featuring treads, risers, stringers, angled handrails, and emissive step-nosing strips over smooth invisible collision planes (100% snag-free for bhopping, sliding, and trimping).
+  - **True 3D Multi-Floor A* Pathfinding** with **5-waypoint centerline stair alignment**, stair-climb locking, snappy elevation blending, and an anti-stuck watchdog so Nextbots climb `F1 → F2 → F3` smoothly without stalling at the bottom.
+- **Cinematic Visual Stack & Optimization (`Auto GFX` | `Cinematic` | `Performance`)**:
+  - **Procedural Modeling & Shape Grammar**: Pilasters, column plinths/capitals, Hotel wall sconces, elevator bay, and a gently swaying tiered atrium chandelier.
+  - **Procedural Erosion & PBR Materials**: Tileable FBM noise erosion/water streaks and baked corner/baseboard ambient occlusion driving paired `map`, `bumpMap`, `roughnessMap`, and `emissive` materials (`MeshStandardMaterial` in Cinematic mode, fast `MeshLambertMaterial` fallback in Performance mode).
+  - **Volumetric Light, Smoke & Soft Shadows**: Additive GLSL god-ray light shafts, drifting volumetric smoke/dust sprites, `PCFShadowMap` directional key light, and radial **Contact AO** shadow decals beneath chasers.
+  - **Post Finish**: Per-map cinematic color grading, subtle speed/turn-driven radial motion blur, subtle film grain (Cinematic mode), vignette, **Speed Lines**, and **Blood Moon** event tinting.
+  - **Optimized**: Instanced geometry for repeated walls/slabs/railings/ducts/treads/nosings/pilasters/plinths/sconces, single merged ground plane, capped lights (≤5 per map), `256×256` procedural textures, `1024×1024` shadow map, and automatic `Performance` selection on mobile touch devices.
 - **Source / Nico's Nextbots Movement Physics** (`120 Hz` fixed-step):
   - Ground acceleration & crisp friction, jump buffering, coyote time
   - **Bunny hopping (B-hop)** with frictionless landing grace window, optional **Auto Bhop**, and chain counter
   - **Air strafing** (classic dot-product wish-speed cap to curve past sprint speed)
   - **Crouch & Slide** (`C`/`Ctrl` or `SLIDE`) with speed boost, tap-slide commitment, low eye height (`0.72 m`) to slip under ducts/shutters, and **slide-redirect** jumps
-  - **Slope Trimping** on angled ramps/staircases, **Swinging doors** you can kick/slide open
+  - **Slope Trimping** on staircases, **Swinging doors** you can kick/slide open
 - **Bonus Points, Events & Feedback**:
   - Score popups for `BHOP`, `TRIMP`, `REDIRECT`, `DOOR KICK` / `DOOR SMASH`, `CLOSE CALL`, and `SURVIVED` milestones (per-map bests saved in `localStorage`).
-  - **Blood Moon** mid-run event (toggleable), **Speed Lines**, **Off-Screen Threat Arrow**, **Proximity Heartbeat**, and floor-aware **Mini Radar** with `F1`/`F2`/`F3` floor badge.
+  - **Blood Moon** mid-run event (toggleable), **Off-Screen Threat Arrow**, **Proximity Heartbeat**, and floor-aware **Mini Radar** with `F1`/`F2`/`F3` floor badge.
 - **Uncanny 3D Spatial Voice Audio (no music)**:
   - Combines **15 normalized voice clips** in `audio/` (11 `@duggalsaab007` Shorts cuts + 4 original `Screenrecording_*.mp3` clips) with variable **uncanny looping modes** (tape-warbled singles, 2–3× micro-stutter loops, slow-dragged reverb tails, detuned echo call-and-response), HRTF 3D positioning, and wall-occlusion low-pass muffling.
 - **PC & Mobile Controls + Fullscreen**:
   - **PC**: Pointer Lock mouse look (plus click-drag fallback), `WASD`/Arrows, `Shift` sprint, `Space` jump/bhop, `C`/`Ctrl` crouch/slide, `Q` 180° quick-turn, `F` flashlight, `R` instant restart, `P`/`Esc` pause & settings.
   - **Mobile**: Left floating thumbstick (push past 65% to auto-sprint), right-side drag look, `JUMP`/`SLIDE`/`180°`/`F` buttons, polished **landscape layout**, `visualViewport` height tracking, synchronous **Fullscreen** button (auto-triggered on `PLAY` on touch devices), and an iOS Add-to-Home-Screen guide modal (`manifest.webmanifest`).
-- **Performance Tuned**: Uses lightweight `MeshLambertMaterial`, merged ground floor planes, instanced walls/slabs/railings/ducts, capped key lights, and mobile `pixelRatio` capping for smooth frame rates.
 
 ## Run Locally
 

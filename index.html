@@ -29,6 +29,8 @@
 
     <!-- Atmospheric, Speed & Proximity Layers -->
     <div id="speed-lines" aria-hidden="true"></div>
+    <div id="motion-blur" aria-hidden="true"></div>
+    <div id="film-grain" aria-hidden="true"></div>
     <div id="blood-vignette" aria-hidden="true"></div>
     <div id="prox-vignette" aria-hidden="true"></div>
     <div id="static-overlay" aria-hidden="true"></div>
@@ -189,6 +191,12 @@
           <button type="button" class="seg-btn is-active" data-bot="horror">Horror</button>
           <button type="button" class="seg-btn" data-bot="freaky">Freaky</button>
           <button type="button" class="seg-btn" data-bot="both">Both</button>
+        </div>
+
+        <div class="selector-group compact map-row" role="group" aria-label="Graphics">
+          <button type="button" class="seg-btn is-active" data-graphics="auto">Auto GFX</button>
+          <button type="button" class="seg-btn" data-graphics="cinematic">Cinematic</button>
+          <button type="button" class="seg-btn" data-graphics="performance">Performance</button>
         </div>
 
         <div class="settings-list">

@@ -98,9 +98,12 @@ export class NextbotChaser {
     this.speedScale = options.speedScale ?? 1.0;
     this.tint = options.tint ?? 0xffffff;
     this.onGlitchMaterialize = options.onGlitchMaterialize || null;
+    this.aoTexture = options.aoTexture || null;
 
     this.mesh = null;
     this.material = null;
+    this.shadowMesh = null;
+    this.shadowMat = null;
     this.ready = false;
     this.active = true;
 
@@ -118,6 +121,12 @@ export class NextbotChaser {
     this.distanceToPlayer = 999;
     this.hasLOS = false;
 
+    // Anti-stuck watchdog for tight corners & stair bottoms
+    this.stuckTimer = 0;
+    this.stuckAnchorX = 0;
+    this.stuckAnchorY = 0;
+    this.stuckAnchorZ = 0;
+
     // Glitch / dither materialize ambush state
     this.glitchState = 'normal'; // 'normal' | 'materializing'
     this.glitchProgress = 1.0;
@@ -126,7 +135,23 @@ export class NextbotChaser {
     this.shaderTime = 0;
 
     this.textureCache = {};
+    this._initContactShadow();
     this._applyBotAppearance(this.botId);
+  }
+
+  _initContactShadow() {
+    if (!this.aoTexture) return;
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      map: this.aoTexture,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    this.shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(this.width * 0.9, this.width * 0.65), this.shadowMat);
+    this.shadowMesh.rotation.x = -Math.PI / 2;
+    this.shadowMesh.position.set(this.x, this.y + 0.04, this.z);
+    this.shadowMesh.visible = this.active;
+    this.scene.add(this.shadowMesh);
   }
 
   _applyBotAppearance(botId) {
@@ -139,6 +164,11 @@ export class NextbotChaser {
     } else {
       this.height = def.height;
       this.width = this.height * def.aspect;
+    }
+
+    if (this.shadowMesh) {
+      this.shadowMesh.geometry.dispose();
+      this.shadowMesh.geometry = new THREE.PlaneGeometry(this.width * 0.9, this.width * 0.65);
     }
 
     const buildWithTex = (tex) => {
@@ -198,6 +228,7 @@ export class NextbotChaser {
   setActive(active) {
     this.active = active;
     if (this.mesh) this.mesh.visible = active;
+    if (this.shadowMesh) this.shadowMesh.visible = active;
     if (!active) this.distanceToPlayer = 999;
   }
 
@@ -212,6 +243,10 @@ export class NextbotChaser {
     this.vz = 0;
     this.path = [];
     this.repathTimer = 0;
+    this.stuckTimer = 0;
+    this.stuckAnchorX = this.x;
+    this.stuckAnchorY = this.y;
+    this.stuckAnchorZ = this.z;
     this.glitchState = 'normal';
     this.glitchProgress = 1.0;
     this.farTimer = 0;
@@ -225,6 +260,11 @@ export class NextbotChaser {
       this.mesh.visible = this.active;
       this.mesh.position.set(this.x, this.y + this.height / 2 + 0.08, this.z);
       this.mesh.scale.set(1, 1, 1);
+    }
+    if (this.shadowMesh) {
+      this.shadowMesh.visible = this.active;
+      this.shadowMesh.position.set(this.x, this.y + 0.04, this.z);
+      this.shadowMat.opacity = 0.62;
     }
   }
 
@@ -240,6 +280,11 @@ export class NextbotChaser {
     if (this.mesh) {
       this.mesh.position.set(x, y + this.height / 2 + 0.1, z);
       this.mesh.lookAt(camX, y + this.height / 2 + 0.1, camZ);
+    }
+    if (this.shadowMesh) {
+      this.shadowMesh.visible = this.active;
+      this.shadowMesh.position.set(x, y + 0.04, z);
+      this.shadowMat.opacity = 0.62;
     }
   }
 
@@ -284,6 +329,7 @@ export class NextbotChaser {
     const closed = new Uint8Array(total);
     const inOpen = new Uint8Array(total);
     const cameFrom = new Int32Array(total);
+    const cameFromPortal = new Array(total).fill(null);
     gScore.fill(1e9);
     fScore.fill(1e9);
     cameFrom.fill(-1);
@@ -296,15 +342,15 @@ export class NextbotChaser {
     const open = [startK];
     inOpen[startK] = 1;
 
-    // Pre-index bidirectional stair portals by node key for O(1) lookup!
+    // Pre-index bidirectional stair portals with full geometry for centerline waypoint generation!
     const portalMap = new Map();
     for (const sp of this.arena.stairPortals) {
       const kLow = key(sp.fLow, sp.cLow, sp.rLow);
       const kHigh = key(sp.fHigh, sp.cHigh, sp.rHigh);
       if (!portalMap.has(kLow)) portalMap.set(kLow, []);
       if (!portalMap.has(kHigh)) portalMap.set(kHigh, []);
-      portalMap.get(kLow).push(kHigh);
-      portalMap.get(kHigh).push(kLow);
+      portalMap.get(kLow).push({ nk: kHigh, portal: sp, ascending: true });
+      portalMap.get(kHigh).push({ nk: kLow, portal: sp, ascending: false });
     }
 
     const dirs = [
@@ -313,7 +359,7 @@ export class NextbotChaser {
     ];
 
     let iterations = 0;
-    const maxIter = F > 1 ? 1100 : 750;
+    const maxIter = F > 1 ? 1400 : 800;
     while (open.length > 0 && iterations++ < maxIter) {
       let bestIdx = 0;
       let bestF = fScore[open[0]];
@@ -337,6 +383,20 @@ export class NextbotChaser {
             y: cf * this.arena.floorHeight,
             z: this.arena.toWorldZ(cr),
           });
+          // If this transition crossed a staircase portal, splice 5 dead-center climb waypoints!
+          const cp = cameFromPortal[node];
+          if (cp && cp.portal) {
+            const sp = cp.portal;
+            for (let s = 0; s <= 4; s++) {
+              const t = cp.ascending ? 1 - s / 4 : s / 4;
+              pts.push({
+                x: sp.cx,
+                y: sp.yLow + (sp.yHigh - sp.yLow) * t,
+                z: sp.zLow + (sp.zHigh - sp.zLow) * t,
+                isStair: true,
+              });
+            }
+          }
           node = cameFrom[node];
         }
         pts.reverse();
@@ -372,6 +432,7 @@ export class NextbotChaser {
         const tent = gScore[cur] + (dc !== 0 && dr !== 0 ? 1.414 : 1.0);
         if (tent < gScore[nk]) {
           cameFrom[nk] = cur;
+          cameFromPortal[nk] = null;
           gScore[nk] = tent;
           fScore[nk] = tent + Math.hypot(gc - nc, gr - nr) + Math.abs(gf - cf) * 5.0;
           if (!inOpen[nk]) {
@@ -385,11 +446,13 @@ export class NextbotChaser {
       const portals = portalMap.get(cur);
       if (portals) {
         for (let p = 0; p < portals.length; p++) {
-          const nk = portals[p];
+          const edge = portals[p];
+          const nk = edge.nk;
           if (closed[nk]) continue;
           const tent = gScore[cur] + 2.8;
           if (tent < gScore[nk]) {
             cameFrom[nk] = cur;
+            cameFromPortal[nk] = edge;
             gScore[nk] = tent;
             const nf = Math.floor(nk / (N * N));
             const nrem = nk % (N * N);
@@ -461,9 +524,10 @@ export class NextbotChaser {
       this.material.uniforms.uTime.value = this.shaderTime;
     }
 
-    // Recompute 3D path regularly
+    // Keep active stair waypoints locked until completed so the bot never turns around mid-stair!
+    const onStairPath = this.path.length > 0 && this.path[0].isStair;
     this.repathTimer -= dt;
-    if (this.repathTimer <= 0 && !this.hasLOS) {
+    if (this.repathTimer <= 0 && !this.hasLOS && !onStairPath) {
       this.path = this._computePath(this.x, this.y, this.z, player.x, player.y, player.z);
       this.repathTimer = dist < 18 ? 0.2 : 0.42;
     }
@@ -471,13 +535,19 @@ export class NextbotChaser {
     let targetX = player.x;
     let targetY = player.y;
     let targetZ = player.z;
-    if (!this.hasLOS && this.path.length > 0) {
-      while (
-        this.path.length > 1 &&
-        Math.hypot(this.path[0].x - this.x, this.path[0].z - this.z) < 1.6 &&
-        Math.abs(this.path[0].y - this.y) < 3.0
-      ) {
-        this.path.shift();
+    if ((onStairPath || !this.hasLOS) && this.path.length > 0) {
+      while (this.path.length > 1) {
+        const wp = this.path[0];
+        const xyTol = wp.isStair ? 0.95 : 1.6;
+        const yTol = wp.isStair ? 1.45 : 3.0;
+        if (
+          Math.hypot(wp.x - this.x, wp.z - this.z) < xyTol &&
+          Math.abs(wp.y - this.y) < yTol
+        ) {
+          this.path.shift();
+        } else {
+          break;
+        }
       }
       targetX = this.path[0].x;
       targetY = this.path[0].y;
@@ -490,7 +560,7 @@ export class NextbotChaser {
     if (tdist > 0.05) {
       const desiredVx = (tx / tdist) * speed;
       const desiredVz = (tz / tdist) * speed;
-      const blend = Math.min(1, dt * 8.2);
+      const blend = Math.min(1, dt * (onStairPath ? 12.0 : 8.2));
       this.vx += (desiredVx - this.vx) * blend;
       this.vz += (desiredVz - this.vz) * blend;
     }
@@ -520,17 +590,48 @@ export class NextbotChaser {
       }
     }
 
-    // Smooth vertical stair & floor elevation tracking
-    const floorTarget = this.arena.getFloorHeight(this.x, this.z, this.y);
-    const climbingTarget = Math.abs(targetY - this.y) > 2.2 ? targetY : floorTarget;
-    const yBlend = climbingTarget > this.y ? 6.5 : 8.5;
-    this.y += (floorTarget - this.y) * Math.min(1, dt * yBlend);
-    // If traversing a stair portal across floors, smoothly bridge Y if slab gap occurred
-    if (Math.abs(targetY - this.y) > 3.2 && tdist < 6.0) {
-      this.y += (targetY - this.y) * Math.min(1, dt * 3.8);
+    // Smooth vertical stair & floor elevation tracking (snappy 12x blend on stairs so bots never lag under treads!)
+    const floorTarget = this.arena.getFloorHeight(this.x, this.z, Math.max(this.y, onStairPath ? targetY - 0.5 : this.y));
+    let desiredY = floorTarget;
+    if (onStairPath && Math.abs(targetY - floorTarget) > 1.2 && tdist < 3.2) {
+      desiredY = targetY;
+    }
+    const yBlend = onStairPath ? 12.0 : desiredY > this.y ? 9.5 : 10.5;
+    this.y += (desiredY - this.y) * Math.min(1, dt * yBlend);
+
+    // Anti-stuck detector: if bot moved < 0.25m in 0.65s while chasing, nudge cleanly toward target & repath!
+    if (this.glitchState === 'normal' && speed > 2.0) {
+      this.stuckTimer += dt;
+      if (this.stuckTimer >= 0.65) {
+        const moved = Math.hypot(
+          this.x - this.stuckAnchorX,
+          this.y - this.stuckAnchorY,
+          this.z - this.stuckAnchorZ
+        );
+        if (moved < 0.25 && tdist > 0.35) {
+          this.x += (tx / tdist) * 0.38;
+          this.z += (tz / tdist) * 0.38;
+          if (onStairPath) {
+            this.y += (targetY - this.y) * 0.35;
+          }
+          this.repathTimer = 0;
+          if (this.path.length > 0 && this.path[0].isStair) {
+            this.path = this._computePath(this.x, this.y, this.z, player.x, player.y, player.z);
+          }
+        }
+        this.stuckTimer = 0;
+        this.stuckAnchorX = this.x;
+        this.stuckAnchorY = this.y;
+        this.stuckAnchorZ = this.z;
+      }
+    } else {
+      this.stuckTimer = 0;
+      this.stuckAnchorX = this.x;
+      this.stuckAnchorY = this.y;
+      this.stuckAnchorZ = this.z;
     }
 
-    // Update upright 2D billboard sprite
+    // Update upright 2D billboard sprite & Contact AO shadow decal
     if (this.mesh) {
       this.bobPhase += dt * (4.0 + speed * 0.32);
       const bob = Math.sin(this.bobPhase) * 0.075;
@@ -541,6 +642,10 @@ export class NextbotChaser {
 
       this.mesh.position.set(this.x + jx, this.y + this.height / 2 + 0.06 + bob + jy, this.z);
       this.mesh.lookAt(player.x, this.y + this.height / 2 + 0.06 + bob + jy, player.z);
+    }
+    if (this.shadowMesh) {
+      this.shadowMesh.position.set(this.x, this.y + 0.04, this.z);
+      this.shadowMat.opacity = 0.62 * this.glitchProgress;
     }
 
     // Don't insta-kill while barely materialized (< 0.45 progress)
