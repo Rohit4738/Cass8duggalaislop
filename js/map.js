@@ -466,7 +466,7 @@ export function buildArena(scene, textures, mapId = 'hotel', options = {}) {
   let wallBump = textures.wallpaperBump, wallRough = textures.wallpaperRough;
   let concBump = textures.concreteBump, concRough = textures.concreteRough;
   let floorBump = textures.carpetBump, floorRough = textures.carpetRough;
-  let floor2Bump = textures.concreteBump, floor2Rough = textures.concreteRough;
+  let floor2Bump = textures.tileBump, floor2Rough = textures.tileRough;
   let railColor = 0x5c574e;
   let panelColor = 0xfff3cb;
   let beamColor = 0xffefc2;

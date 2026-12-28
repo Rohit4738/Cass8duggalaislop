@@ -335,6 +335,26 @@ export function createTextures(renderer) {
     erosion: 0.42, aoTop: 0, aoBot: 0, baseRough: 0.72,
   });
 
+  // ========== BACKROOMS CONCRETE / UTILITY TILE ==========
+  const btC = makeCanvas(S, S), btB = makeCanvas(S, S), btR = makeCanvas(S, S);
+  const bt = btC.getContext('2d'), btb = btB.getContext('2d'), btr = btR.getContext('2d');
+  bt.fillStyle = '#5c584e'; bt.fillRect(0, 0, S, S);
+  btb.fillStyle = '#8a8a8a'; btb.fillRect(0, 0, S, S);
+  btr.fillStyle = '#c8c8c8'; btr.fillRect(0, 0, S, S);
+  for (let y = 0; y < S; y += 64) {
+    for (let x = 0; x < S; x += 64) {
+      bt.fillStyle = ((x + y) / 64) % 2 === 0 ? '#656054' : '#585449';
+      bt.fillRect(x + 2, y + 2, 60, 60);
+      bt.strokeStyle = 'rgba(28, 25, 19, 0.48)'; bt.lineWidth = 2;
+      bt.strokeRect(x + 1, y + 1, 62, 62);
+      btb.strokeStyle = '#3c3c3c'; btb.lineWidth = 2;
+      btb.strokeRect(x + 1, y + 1, 62, 62);
+    }
+  }
+  applyErosionAndAO(bt, btb, btr, S, S, 404, {
+    erosion: 0.36, aoTop: 0, aoBot: 0, baseRough: 0.78,
+  });
+
   // ========== CEILINGS ==========
   const fC = makeCanvas(S, S);
   const fctx = fC.getContext('2d');
@@ -460,6 +480,10 @@ export function createTextures(renderer) {
     garageFloor: configureTexture(gfC, 1, 1, maxAniso, true),
     garageFloorBump: configureTexture(gfB, 1, 1, maxAniso, false),
     garageFloorRough: configureTexture(gfR, 1, 1, maxAniso, false),
+
+    tile: configureTexture(btC, 1, 1, maxAniso, true),
+    tileBump: configureTexture(btB, 1, 1, maxAniso, false),
+    tileRough: configureTexture(btR, 1, 1, maxAniso, false),
 
     ceiling: configureTexture(fC, 18, 18, maxAniso, true),
     hotelCeiling: configureTexture(hclC, 16, 16, maxAniso, true),
