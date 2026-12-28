@@ -1,11 +1,11 @@
 import * as THREE from '../vendor/three.module.js';
-import { DEFAULT_SETTINGS, DIFFICULTIES, MAPS } from './config.js';
-import { createTextures } from './textures.js';
-import { buildArena } from './map.js';
-import { PlayerPhysics } from './physics.js';
-import { NextbotChaser } from './chaser.js';
-import { GameAudio } from './audio.js';
-import { InputController } from './controls.js';
+import { DEFAULT_SETTINGS, DIFFICULTIES, MAPS } from './config.js?v=4';
+import { createTextures } from './textures.js?v=4';
+import { buildArena } from './map.js?v=4';
+import { PlayerPhysics } from './physics.js?v=4';
+import { NextbotChaser } from './chaser.js?v=4';
+import { GameAudio } from './audio.js?v=4';
+import { InputController } from './controls.js?v=4';
 
 const STORAGE_KEY = 'chase_rdt_settings_v2';
 const BEST_KEY = 'chase_rdt_best_v2';
@@ -169,6 +169,7 @@ class GameApp {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.shadowMap.enabled = this.effectiveQuality === 'cinematic';
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
@@ -205,6 +206,7 @@ class GameApp {
     const preset = getMapPreset(this.settings.mapId);
     this._applyMapAtmosphere(preset, false);
     this.arena = buildArena(this.scene, this.textures, preset.id, { quality: this.effectiveQuality });
+    this.renderer.shadowMap.needsUpdate = this.effectiveQuality === 'cinematic';
 
     this.player = new PlayerPhysics(this.arena, {
       onFootstep: (sp, isConc) => this.audio.playFootstep(sp, isConc),
@@ -308,6 +310,7 @@ class GameApp {
       const preset = getMapPreset(this.settings.mapId);
       if (this.arena) this.arena.dispose();
       this.arena = buildArena(this.scene, this.textures, preset.id, { quality: this.effectiveQuality });
+      this.renderer.shadowMap.needsUpdate = this.effectiveQuality === 'cinematic';
       this._applyMapAtmosphere(preset, this.bloodMoonActive);
       this.player.arena = this.arena;
       this.chaser.setArena(this.arena);
@@ -328,6 +331,7 @@ class GameApp {
     const preset = getMapPreset(mapId);
     if (this.arena) this.arena.dispose();
     this.arena = buildArena(this.scene, this.textures, mapId, { quality: this.effectiveQuality });
+    this.renderer.shadowMap.needsUpdate = this.effectiveQuality === 'cinematic';
     this._applyMapAtmosphere(preset, false);
     this.player.arena = this.arena;
     this.player.reset();
@@ -338,14 +342,13 @@ class GameApp {
       { x: this.chaser.x, z: this.chaser.z },
     ]);
     this._syncBotMode(false);
+    this._applySettingsToUI();
 
     if (this.state === 'title') {
       this._setupTitlePose();
     } else if (this.state === 'paused') {
       this.startGame(false);
-      return;
     }
-    this._applySettingsToUI();
   }
 
   _initControlsAndAudio() {

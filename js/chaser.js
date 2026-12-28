@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { ASSETS } from './config.js';
+import { ASSETS } from './config.js?v=4';
 
 // Custom GLSL ShaderMaterial for creepy ordered-dither glitch materialize effect!
 // When uProgress goes 0 -> 1, the PNG literally dithers out of thin air with horizontal

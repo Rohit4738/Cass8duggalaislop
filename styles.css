@@ -87,34 +87,17 @@ body:-webkit-full-screen,
   opacity: 0;
   background: radial-gradient(
     ellipse at center,
-    rgba(244, 237, 211, 0) 46%,
-    rgba(24, 20, 14, 0.22) 86%,
-    rgba(12, 10, 8, 0.42) 100%
+    rgba(244, 237, 211, 0) 44%,
+    rgba(24, 18, 12, 0.28) 82%,
+    rgba(8, 6, 4, 0.52) 100%
   );
-  -webkit-mask-image: radial-gradient(ellipse at center, transparent 42%, black 96%);
-  mask-image: radial-gradient(ellipse at center, transparent 42%, black 96%);
   transition: opacity 0.08s linear;
   z-index: 3;
 }
 
-body.gfx-cinematic #motion-blur {
-  backdrop-filter: blur(2.5px);
-  -webkit-backdrop-filter: blur(2.5px);
-}
-
 #film-grain {
+  display: none;
   pointer-events: none;
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
-  mix-blend-mode: overlay;
-  z-index: 4;
-}
-
-body.gfx-cinematic #film-grain {
-  opacity: 0.06;
 }
 
 #app::after {

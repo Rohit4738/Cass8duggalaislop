@@ -1,4 +1,4 @@
-import { PHYSICS } from './config.js';
+import { PHYSICS } from './config.js?v=4';
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));

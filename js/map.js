@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { MAP } from './config.js';
+import { MAP } from './config.js?v=4';
 
 // Map cell legend:
 //   ' ' = open void (atrium/shaft/stairwell — NO floor slab here on floors > 0!)
@@ -238,7 +238,7 @@ function generateBackrooms() {
   return {
     gridSize: N,
     floors: [g],
-    ceilingHeight: 4.3,
+    ceilingHeight: 4.02,
     stairs,
     playerSpawn: { floor: 0, col: 30, row: 10, yaw: 0 },
     titleCam: { floor: 0, col: 10, row: 36, chaserFloor: 0, chaserCol: 10, chaserRow: 24 },
@@ -530,6 +530,7 @@ export function buildArena(scene, textures, mapId = 'hotel', options = {}) {
         emissiveIntensity: opts.emissiveIntensity ?? 0,
       };
       if (opts.map) cfg.map = opts.map;
+      if (opts.emissiveMap) cfg.emissiveMap = opts.emissiveMap;
       if (opts.bump) {
         cfg.bumpMap = opts.bump;
         cfg.bumpScale = opts.bumpScale ?? 0.045;
@@ -543,6 +544,7 @@ export function buildArena(scene, textures, mapId = 'hotel', options = {}) {
       emissiveIntensity: opts.emissiveIntensity ?? 0,
     };
     if (opts.map) cfg.map = opts.map;
+    if (opts.emissiveMap) cfg.emissiveMap = opts.emissiveMap;
     return new THREE.MeshLambertMaterial(cfg);
   };
 
@@ -574,7 +576,15 @@ export function buildArena(scene, textures, mapId = 'hotel', options = {}) {
     roughness: mapId === 'hotel' ? 0.3 : 0.42,
     metalness: mapId === 'hotel' ? 0.16 : 0.1,
   });
-  const ceilMat = makeMat({ map: ceilTex, roughness: 0.92, metalness: 0.04 });
+  const ceilBounce = mapId === 'backrooms' ? 0.46 : mapId === 'mall' ? 0.36 : mapId === 'hotel' ? 0.28 : 0.24;
+  const ceilMat = makeMat({
+    map: ceilTex,
+    emissive: 0xffffff,
+    emissiveMap: ceilTex,
+    emissiveIntensity: ceilBounce,
+    roughness: 0.92,
+    metalness: 0.04,
+  });
   const stairMat = makeMat({ map: textures.stairTread, bump: textures.concreteBump, bumpScale: 0.04, roughness: 0.72, metalness: 0.14 });
   const stringerMat = makeMat({ color: trimColor, roughness: 0.65, metalness: mapId === 'hotel' ? 0.25 : 0.18 });
   const nosingMat = new THREE.MeshBasicMaterial({ color: panelColor });
@@ -815,8 +825,11 @@ export function buildArena(scene, textures, mapId = 'hotel', options = {}) {
           walkableCells.push({ floor: fi, c, r, x, y: yBase, z });
         } else {
           walkableCells.push({ floor: fi, c, r, x, y: yBase, z });
-          if (r % 5 === 2 && c % 5 === 2 && (fi === numFloors - 1 || def.floors[fi + 1][r][c] !== ' ')) {
-            dummy.position.set(x, yBase + FH - 0.28, z);
+          const lightStride = mapId === 'backrooms' ? 4 : 5;
+          const hasSlabAbove = fi < numFloors - 1 && def.floors[fi + 1][r][c] !== ' ';
+          if (r % lightStride === 2 && c % lightStride === 2 && (fi === numFloors - 1 || hasSlabAbove)) {
+            const ly = hasSlabAbove ? yBase + FH - 0.28 : ceilH - 0.07;
+            dummy.position.set(x, ly, z);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
@@ -843,9 +856,9 @@ export function buildArena(scene, textures, mapId = 'hotel', options = {}) {
   addInstanced(tileGeo, slabSecondaryMat, groundTileMats, false, true);
   addInstanced(slabGeo, slabPrimaryMat, slab1Mats, true, true);
   addInstanced(slabGeo, slabSecondaryMat, slab2Mats, true, true);
-  addInstanced(ductGeo, ductMat, ductMats, true, true);
-  addInstanced(railGeo, railMat, railHMats, true, false);
-  addInstanced(railGeoV, railMat, railVMats, true, false);
+  addInstanced(ductGeo, ductMat, ductMats, false, false);
+  addInstanced(railGeo, railMat, railHMats, false, false);
+  addInstanced(railGeoV, railMat, railVMats, false, false);
   addInstanced(pilasterGeo, trimMat, pilasterMats, false, false);
   addInstanced(plinthGeo, trimMat, plinthMats, false, true);
   addInstanced(sconceGeo, panelMat, sconceMats, false, false);

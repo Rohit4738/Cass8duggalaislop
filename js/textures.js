@@ -139,37 +139,41 @@ export function createTextures(renderer) {
   // ========== BACKROOMS WALL (PBR Albedo + Bump + Roughness + Erosion + AO) ==========
   const wC = makeCanvas(S, S), wB = makeCanvas(S, S), wR = makeCanvas(S, S);
   const wctx = wC.getContext('2d'), wbctx = wB.getContext('2d'), wrctx = wR.getContext('2d');
-  wctx.fillStyle = '#c4af6d';
+  wctx.fillStyle = '#dec97f';
   wctx.fillRect(0, 0, S, S);
   wbctx.fillStyle = '#888888';
   wbctx.fillRect(0, 0, S, S);
   wrctx.fillStyle = '#e0e0e0';
   wrctx.fillRect(0, 0, S, S);
   for (let x = 0; x < S; x += 16) {
-    wctx.fillStyle = x % 32 === 0 ? 'rgba(115, 96, 44, 0.2)' : 'rgba(232, 214, 152, 0.1)';
+    wctx.fillStyle = x % 32 === 0 ? 'rgba(130, 108, 46, 0.24)' : 'rgba(248, 232, 174, 0.16)';
     wctx.fillRect(x, 0, 7, S);
-    wbctx.fillStyle = x % 32 === 0 ? '#9c9c9c' : '#787878';
+    wbctx.fillStyle = x % 32 === 0 ? '#a0a0a0' : '#747474';
     wbctx.fillRect(x, 0, 7, S);
   }
   // Wallpaper seam
-  wctx.fillStyle = 'rgba(65,52,24,0.28)';
+  wctx.fillStyle = 'rgba(72, 58, 26, 0.34)';
   wctx.fillRect(127, 0, 2, S);
   wbctx.fillStyle = '#404040';
   wbctx.fillRect(127, 0, 2, S);
-  // Baseboard molding
-  wctx.fillStyle = '#4a3c22';
-  wctx.fillRect(0, S - 18, S, 18);
-  wbctx.fillStyle = '#c0c0c0';
-  wbctx.fillRect(0, S - 18, S, 18);
+  // Subtle crown molding + dark crisp baseboard so walls anchor firmly to floor & ceiling
+  wctx.fillStyle = '#7c6b3a';
+  wctx.fillRect(0, 0, S, 8);
+  wctx.fillStyle = '#493a1e';
+  wctx.fillRect(0, S - 20, S, 20);
+  wctx.fillStyle = '#6c582e';
+  wctx.fillRect(0, S - 20, S, 3);
+  wbctx.fillStyle = '#c8c8c8';
+  wbctx.fillRect(0, S - 20, S, 20);
   applyErosionAndAO(wctx, wbctx, wrctx, S, S, 42, {
-    erosion: 0.36, aoTop: 0.32, aoBot: 0.42, baseRough: 0.88, waterStreaks: 9,
+    erosion: 0.26, aoTop: 0.2, aoBot: 0.32, baseRough: 0.86, waterStreaks: 7,
   });
 
   // ========== BACKROOMS CARPET ==========
   const cC = makeCanvas(S, S), cB = makeCanvas(S, S), cR = makeCanvas(S, S);
   const cctx = cC.getContext('2d'), cbctx = cB.getContext('2d'), crctx = cR.getContext('2d');
   const crng = seededRandom(1337);
-  cctx.fillStyle = '#6c5f3a';
+  cctx.fillStyle = '#8b7745';
   cctx.fillRect(0, 0, S, S);
   cbctx.fillStyle = '#808080';
   cbctx.fillRect(0, 0, S, S);
@@ -177,13 +181,13 @@ export function createTextures(renderer) {
   crctx.fillRect(0, 0, S, S);
   for (let i = 0; i < 6500; i++) {
     const x = crng() * S, y = crng() * S;
-    cctx.fillStyle = crng() > 0.5 ? 'rgba(38,32,16,0.26)' : 'rgba(138,124,74,0.2)';
+    cctx.fillStyle = crng() > 0.5 ? 'rgba(52, 42, 20, 0.32)' : 'rgba(176, 156, 98, 0.26)';
     cctx.fillRect(x, y, 2, 2);
-    cbctx.fillStyle = crng() > 0.5 ? '#666' : '#9c9c9c';
+    cbctx.fillStyle = crng() > 0.5 ? '#606060' : '#a4a4a4';
     cbctx.fillRect(x, y, 2, 2);
   }
   applyErosionAndAO(cctx, cbctx, crctx, S, S, 1338, {
-    erosion: 0.28, aoTop: 0, aoBot: 0, baseRough: 0.94,
+    erosion: 0.2, aoTop: 0, aoBot: 0, baseRough: 0.94,
   });
 
   // ========== HOTEL WALL (Antique Damask + Dark Walnut Wainscoting + Erosion + AO) ==========
@@ -358,8 +362,13 @@ export function createTextures(renderer) {
   // ========== CEILINGS ==========
   const fC = makeCanvas(S, S);
   const fctx = fC.getContext('2d');
-  fctx.fillStyle = '#998f70'; fctx.fillRect(0, 0, S, S);
-  fctx.strokeStyle = '#534c38'; fctx.lineWidth = 4;
+  fctx.fillStyle = '#c2b68e'; fctx.fillRect(0, 0, S, S);
+  const frng = seededRandom(777);
+  for (let i = 0; i < 1600; i++) {
+    fctx.fillStyle = frng() > 0.5 ? 'rgba(84,74,48,0.12)' : 'rgba(240,232,196,0.12)';
+    fctx.fillRect(frng() * S, frng() * S, 2, 2);
+  }
+  fctx.strokeStyle = '#62593e'; fctx.lineWidth = 4;
   for (let p = 0; p <= S; p += 64) {
     fctx.beginPath(); fctx.moveTo(p, 0); fctx.lineTo(p, S); fctx.stroke();
     fctx.beginPath(); fctx.moveTo(0, p); fctx.lineTo(S, p); fctx.stroke();
@@ -367,8 +376,8 @@ export function createTextures(renderer) {
 
   const hclC = makeCanvas(S, S);
   const hcl = hclC.getContext('2d');
-  hcl.fillStyle = '#6d5846'; hcl.fillRect(0, 0, S, S);
-  hcl.strokeStyle = '#322217'; hcl.lineWidth = 10;
+  hcl.fillStyle = '#806852'; hcl.fillRect(0, 0, S, S);
+  hcl.strokeStyle = '#3b281b'; hcl.lineWidth = 10;
   hcl.strokeRect(5, 5, S - 10, S - 10);
   hcl.beginPath(); hcl.moveTo(128, 0); hcl.lineTo(128, S); hcl.moveTo(0, 128); hcl.lineTo(S, 128); hcl.stroke();
 

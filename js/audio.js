@@ -1,4 +1,4 @@
-import { ASSETS } from './config.js';
+import { ASSETS } from './config.js?v=4';
 
 // Uncanny 3D spatial voice engine using all 15 normalized voice clips (11 Shorts cuts + 4 old clips)
 // with variable liminal looping modes (micro-stutter loops, slow-dragged tails, detuned echo repeats,
